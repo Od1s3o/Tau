@@ -3,7 +3,7 @@
 'use strict';
 (function () {
 
-  const APP_VERSION = '1.1';
+  const APP_VERSION = '1.1.1';
   const STORE_KEY = 'tau.v1';
   const SCHEMA = 2;
   const DAY_MS = 86400000;

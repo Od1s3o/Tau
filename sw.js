@@ -1,7 +1,7 @@
 /* Tau — service worker: la app funciona sin conexión. */
 'use strict';
 
-const VERSION = 'tau-1.1.0';
+const VERSION = 'tau-1.1.1';
 const FONT_CACHE = 'tau-fonts-2';
 const SHELL = [
   './',
