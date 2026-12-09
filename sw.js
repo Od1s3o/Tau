@@ -1,8 +1,8 @@
 /* Tau — service worker: la app funciona sin conexión. */
 'use strict';
 
-const VERSION = 'tau-1.0.0';
-const FONT_CACHE = 'tau-fonts-1';
+const VERSION = 'tau-1.1.0';
+const FONT_CACHE = 'tau-fonts-2';
 const SHELL = [
   './',
   './index.html',
@@ -15,13 +15,13 @@ const SHELL = [
   './icons/icon-maskable-512.png',
   './icons/apple-touch-icon.png'
 ];
-const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600&display=swap';
+const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap';
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(VERSION);
     await cache.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })));
-    // Las fuentes se intentan guardar ya, pero si falla no impide la instalación.
+    // Las fuentes se intentan guardar ya; si falla, no impide la instalación.
     try {
       const fonts = await caches.open(FONT_CACHE);
       let css = await fonts.match(FONTS_CSS);
@@ -30,10 +30,9 @@ self.addEventListener('install', (event) => {
         if (res.ok) { await fonts.put(FONTS_CSS, res.clone()); css = res; }
       }
       if (css) {
-        // Archivos de letra de los subconjuntos latinos (los que usa la app).
         const text = await css.text();
         const blocks = text.match(/\/\* latin(?:-ext)? \*\/\s*@font-face\s*\{[^}]*\}/g) || [];
-        const urls = blocks.map((b) => (b.match(/url\(([^)]+)\)/) || [])[1]).filter(Boolean);
+        const urls = [...new Set(blocks.map((b) => (b.match(/url\(([^)]+)\)/) || [])[1]).filter(Boolean))];
         await Promise.all(urls.map(async (u) => {
           if (await fonts.match(u)) return;
           const r = await fetch(u, { mode: 'cors' });

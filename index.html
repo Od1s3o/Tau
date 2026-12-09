@@ -17,12 +17,13 @@
 <meta name="apple-mobile-web-app-title" content="Tau">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="styles.css">
 <script>
   try {
     var s = JSON.parse(localStorage.getItem('tau.v1'));
-    if (s && s.appearance && s.appearance.theme === 'light') document.documentElement.dataset.theme = 'light';
+    var th = s && s.appearance && s.appearance.theme;
+    if (th === 'light' || th === 'noir') document.documentElement.dataset.theme = th;
   } catch (e) {}
 </script>
 </head>
@@ -30,13 +31,14 @@
   <header class="topbar">
     <div class="topbar-inner">
       <span class="logo" aria-label="Tau">Tau</span>
-      <span class="topbar-title" id="viewTitle">Hoy</span>
+      <span class="topbar-date num" id="topDate"></span>
     </div>
   </header>
 
   <main id="main">
     <section class="view" id="view-hoy" aria-label="Hoy"></section>
     <section class="view" id="view-mes" aria-label="Mes" hidden></section>
+    <section class="view" id="view-ano" aria-label="Año" hidden></section>
     <section class="view" id="view-turno" aria-label="Turno" hidden></section>
     <section class="view" id="view-ajustes" aria-label="Ajustes" hidden></section>
   </main>
@@ -50,6 +52,10 @@
       <button class="tab" data-action="nav" data-view="mes">
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
         <span>Mes</span>
+      </button>
+      <button class="tab" data-action="nav" data-view="ano">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
+        <span>Año</span>
       </button>
       <button class="tab" data-action="nav" data-view="turno">
         <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>
