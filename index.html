@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tau</title>
+<meta name="description" content="Calendario laboral por turnos. Los datos se guardan solo en este dispositivo.">
+<meta name="theme-color" content="#121314">
+<meta name="color-scheme" content="dark light">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tau">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Source+Serif+4:opsz,wght@8..60,600&display=swap">
+<link rel="stylesheet" href="styles.css">
+<script>
+  try {
+    var s = JSON.parse(localStorage.getItem('tau.v1'));
+    if (s && s.appearance && s.appearance.theme === 'light') document.documentElement.dataset.theme = 'light';
+  } catch (e) {}
+</script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <span class="logo" aria-label="Tau">Tau</span>
+      <span class="topbar-title" id="viewTitle">Hoy</span>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="view" id="view-hoy" aria-label="Hoy"></section>
+    <section class="view" id="view-mes" aria-label="Mes" hidden></section>
+    <section class="view" id="view-turno" aria-label="Turno" hidden></section>
+    <section class="view" id="view-ajustes" aria-label="Ajustes" hidden></section>
+  </main>
+
+  <nav class="tabbar" aria-label="Secciones">
+    <div class="tabbar-inner">
+      <button class="tab" data-action="nav" data-view="hoy" aria-current="page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 14h4"/></svg>
+        <span>Hoy</span>
+      </button>
+      <button class="tab" data-action="nav" data-view="mes">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>
+        <span>Mes</span>
+      </button>
+      <button class="tab" data-action="nav" data-view="turno">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>
+        <span>Turno</span>
+      </button>
+      <button class="tab" data-action="nav" data-view="ajustes">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+        <span>Ajustes</span>
+      </button>
+    </div>
+  </nav>
+
+  <div class="sheet" id="sheet" hidden>
+    <div class="sheet-backdrop" data-action="close-sheet"></div>
+    <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <div class="sheet-body" id="sheetBody"></div>
+    </div>
+  </div>
+
+  <div class="modal" id="modal" hidden>
+    <div class="modal-backdrop"></div>
+    <div class="modal-panel" role="alertdialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalText">
+      <h2 class="modal-title" id="modalTitle"></h2>
+      <p class="modal-text" id="modalText"></p>
+      <div class="modal-actions">
+        <button class="btn" id="modalCancel">Cancelar</button>
+        <button class="btn btn-primary" id="modalOk">Aceptar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden>
+    <span id="toastText"></span>
+    <button class="toast-action" id="toastAction" hidden></button>
+  </div>
+
+  <input type="file" id="importFile" accept="application/json,.json" hidden>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
