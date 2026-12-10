@@ -2,7 +2,7 @@
    Todo está en la misma carpeta; la app no se conecta a ningún servidor externo. */
 'use strict';
 
-const VERSION = 'tau-1.2.0';
+const VERSION = 'tau-1.3.0';
 // Imprescindibles: si falta alguno, la instalación del modo sin conexión falla y se reintenta.
 const CORE = ['./', './index.html', './styles.css', './app.js', './theme.js', './manifest.webmanifest'];
 // Opcionales: si alguno falta en el servidor, la app sigue funcionando.

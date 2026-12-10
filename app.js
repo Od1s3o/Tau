@@ -1,13 +1,15 @@
-/* Tau 1.2 — calendario laboral por turnos.
-   Todo se guarda en localStorage; nada sale del dispositivo. */
+/* Tau 1.3 — calendario laboral por turnos.
+   Todo se guarda en este dispositivo (localStorage); nada sale de él. */
 'use strict';
 (function () {
 
-  const APP_VERSION = '1.2';
+  const APP_VERSION = '1.3';
   const STORE_KEY = 'tau.v1';
-  const SCHEMA = 3;
+  const SEC_KEY = 'tau.sec';
+  const SCHEMA = 4;
   const DAY_MS = 86400000;
   const MAX_PER_DAY = 2;
+  const BACKUP_DAYS = 30;
 
   const CARD_COLORS = [
     { id: 'nebulosa',      name: 'Nebulosa',      group: 'Universo', from: '#3B1F5C', to: '#0B0614', accent: '#9C7BD0' },
@@ -42,8 +44,34 @@
     { id: 'dark',  name: 'Oscuro',    meta: '#121314', tint: 0.6 },
     { id: 'noir',  name: 'Pure noir', meta: '#000000', tint: 0.5 }
   ];
-  const TAG_PALETTE = ['#D9A441', '#C8693B', '#4A5D8C', '#6B8F5E', '#8C6BA8', '#B0505A',
-                       '#4F7EB8', '#6E9A9F', '#3E7C6B', '#A3A35A', '#C8935A', '#8E949B'];
+  /* Paleta de etiquetas: 54 colores en 5 colecciones. */
+  const TAG_PALETTES = {
+    'Universo': ['#6C5BD8', '#8C6BA8', '#4A5D8C', '#2F3E7A', '#B48CE0', '#5B4E9E', '#7A86C8', '#C9A8E8', '#3C3466', '#9C7BD0', '#4F7EB8', '#D08BD8'],
+    'Océano':   ['#1F6B73', '#2E7D74', '#3D8BC9', '#235A8C', '#6FC8C8', '#4A9FB8', '#0E4F66', '#8FC0EA', '#5FA8A0', '#26809A', '#A9BCD0', '#F0A090'],
+    'Fuego':    ['#D9A441', '#C8693B', '#B0505A', '#E0604A', '#F08A4B', '#9A3B1E', '#F5B860', '#C8502A', '#8A2A12', '#E8C24A', '#D08A5A', '#A84040'],
+    'Jungla':   ['#6B8F5E', '#3E7C6B', '#A3A35A', '#4F7A3A', '#7ED8B8', '#C0CC6A', '#2F5A3A', '#A8D88A', '#5FA080', '#8A9A3A', '#D8C06A', '#6E9A9F'],
+    'Neutros':  ['#8E949B', '#5F6670', '#B5AFA4', '#3A3F47', '#D0CCC4', '#6E6259']
+  };
+  const TAG_PALETTE = [].concat(...Object.values(TAG_PALETTES));
+  /* Orden para colorear las etiquetas con una colección: tonos bien distintos entre sí. */
+  const COLORIZE_ORDER = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+  const TAG_ICONS = {
+    sol:       '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4"/>',
+    tarde:     '<path d="M4 17h16M7 17a5 5 0 0 1 10 0M12 6v3M5 10.5l1.5 1M19 10.5l-1.5 1M7 20h10"/>',
+    luna:      '<path d="M19 14.5A7.5 7.5 0 1 1 9.5 5a6 6 0 0 0 9.5 9.5z"/>',
+    escudo:    '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/>',
+    reloj:     '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+    casa:      '<path d="M4 11l8-6 8 6M6 10v9h12v-9"/>',
+    maleta:    '<rect x="4" y="8" width="16" height="11" rx="2"/><path d="M9 8V6a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M4 13h16"/>',
+    estrella:  '<path d="M12 4l2.4 5 5.4.6-4 3.7 1.1 5.4L12 16l-4.9 2.7 1.1-5.4-4-3.7 5.4-.6z"/>',
+    libro:     '<path d="M4 5h6a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v12a2 2 0 0 1 2-2h6z"/>',
+    cruz:      '<path d="M10 4h4v6h6v4h-6v6h-4v-6H4v-4h6z"/>',
+    regalo:    '<rect x="4" y="9" width="16" height="11" rx="1"/><path d="M12 9v11M4 13h16M12 9c-2-4-6-3-5 0M12 9c2-4 6-3 5 0"/>',
+    bandera:   '<path d="M5 21V4h11l-2 4 2 4H5"/>',
+    coche:     '<path d="M4 16v-3.5l2-5h12l2 5V16M3 16h18v2.5H3z"/>'
+  };
+  const ICON_NAMES = { sol: 'Sol', tarde: 'Atardecer', luna: 'Luna', escudo: 'Escudo', reloj: 'Reloj', casa: 'Casa', maleta: 'Maleta',
+    estrella: 'Estrella', libro: 'Curso', cruz: 'Baja', regalo: 'Regalo', bandera: 'Bandera', coche: 'Coche' };
 
   const WD_LONG  = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo'];
   const WD_SHORT = ['lun', 'mar', 'mié', 'jue', 'vie', 'sáb', 'dom'];
@@ -71,8 +99,7 @@
   function isValidTime(t) { return typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t); }
   function toMin(t) { const [h, m] = t.split(':').map(Number); return h * 60 + m; }
   function hasSchedule(tag) { return !!tag && isValidTime(tag.start) && isValidTime(tag.end); }
-  /** Duración en minutos. Si la salida es anterior a la entrada, termina al día siguiente;
-      si es igual, es una jornada de 24 h. */
+  /** Duración en minutos. Salida anterior a la entrada: termina al día siguiente; igual: 24 h. */
   function shiftMin(tag) {
     if (!hasSchedule(tag)) return 0;
     let d = toMin(tag.end) - toMin(tag.start);
@@ -85,7 +112,6 @@
     if (!h && m) return `${m} min`;
     return m ? `${fmtNum(h)} h ${m} min` : `${fmtNum(h)} h`;
   }
-  /** Horas grandes y minutos pequeños, para las cifras destacadas. */
   function durHTML(min) {
     const h = Math.floor(min / 60), m = Math.round(min % 60);
     return `${fmtNum(h)} h${m ? `<small> ${m} min</small>` : ''}`;
@@ -99,7 +125,6 @@
   function fmtLongDate(i) { const p = partsOf(i); return `${cap(WD_LONG[p.wd])}, ${p.d} de ${MONTHS[p.m]} de ${p.y}`; }
   function fmtShort(i) { const p = partsOf(i); return `${WD_SHORT[p.wd]} ${p.d} ${MONTHS_SHORT[p.m]}`; }
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-  /** Para comparar nombres sin tildes ni mayúsculas. */
   const normName = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
   /* ================= Utilidades ================= */
@@ -110,17 +135,17 @@
   }
   function hexToRgb(hex) { const n = parseInt(hex.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; }
   function rgba(hex, a) { const [r, g, b] = hexToRgb(hex); return `rgba(${r},${g},${b},${a})`; }
-  /** Texto oscuro o claro según el color de fondo. */
   function inkOn(hex) {
     const lin = hexToRgb(hex).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
     const L = 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
     return (L + 0.05) / 0.05 > 1.05 / (L + 0.05) ? '#1C1D1F' : '#FFFFFF';
   }
+  const iconSVG = (name, cls = 'ci') => TAG_ICONS[name] ? `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${TAG_ICONS[name]}</svg>` : '';
   function chip(tag, cls = '') {
     if (!tag) return `<span class="chip chip-empty ${cls}">–</span>`;
-    return `<span class="chip ${cls}" style="background:${tag.color};color:${inkOn(tag.color)}">${esc(tag.abbr)}</span>`;
+    const inner = tag.icon && TAG_ICONS[tag.icon] ? iconSVG(tag.icon) : esc(tag.abbr);
+    return `<span class="chip ${cls}" style="background:${tag.color};color:${inkOn(tag.color)}" title="${esc(tag.name)}">${inner}</span>`;
   }
-  /** Una o dos etiquetas de un día. */
   function chips(tags, cls = '', vertical = false) {
     if (!tags.length) return chip(null, cls);
     if (tags.length === 1) return chip(tags[0], cls);
@@ -130,19 +155,20 @@
   const sameIds = (a, b) => a.length === b.length && a.every((x, k) => x === b[k]);
   const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
+  const reducedMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   /* ================= Estado ================= */
 
   function defaultTags() {
     return [
-      { id: 'm', name: 'Mañana',               abbr: 'M',  color: '#D9A441', start: '06:00', end: '14:00' },
-      { id: 't', name: 'Tarde',                abbr: 'T',  color: '#C8693B', start: '14:00', end: '22:00' },
-      { id: 'n', name: 'Noche',                abbr: 'N',  color: '#4A5D8C', start: '22:00', end: '06:00' },
-      { id: 'g', name: 'Guardia 24 h',         abbr: 'G',  color: '#B0505A', start: '08:00', end: '08:00' },
-      { id: 'l', name: 'Libre',                abbr: 'L',  color: '#6B8F5E', start: null,    end: null },
-      { id: 'v', name: 'Vacaciones',           abbr: 'V',  color: '#8C6BA8', start: null,    end: null },
-      { id: 'ap', name: 'Asuntos particulares', abbr: 'AP', color: '#4F7EB8', start: null,   end: null },
-      { id: 'pn', name: 'Permiso de Navidad',  abbr: 'PN', color: '#6E9A9F', start: null,    end: null }
+      { id: 'm',  name: 'Mañana',               abbr: 'M',  color: '#D9A441', start: '06:00', end: '14:00', icon: null },
+      { id: 't',  name: 'Tarde',                abbr: 'T',  color: '#C8693B', start: '14:00', end: '22:00', icon: null },
+      { id: 'n',  name: 'Noche',                abbr: 'N',  color: '#4A5D8C', start: '22:00', end: '06:00', icon: null },
+      { id: 'g',  name: 'Guardia 24 h',         abbr: 'G',  color: '#B0505A', start: '08:00', end: '08:00', icon: null },
+      { id: 'l',  name: 'Libre',                abbr: 'L',  color: '#6B8F5E', start: null,    end: null,    icon: null },
+      { id: 'v',  name: 'Vacaciones',           abbr: 'V',  color: '#8C6BA8', start: null,    end: null,    icon: null },
+      { id: 'ap', name: 'Asuntos particulares', abbr: 'AP', color: '#4F7EB8', start: null,    end: null,    icon: null },
+      { id: 'pn', name: 'Permiso de Navidad',   abbr: 'PN', color: '#6E9A9F', start: null,    end: null,    icon: null }
     ];
   }
   function defaultSpecial() {
@@ -156,22 +182,27 @@
       used: {}
     };
   }
-  function defaultCar() { return { people: [], start: null, events: {}, settled: {} }; }
+  function defaultCar() { return { people: [], start: null, mode: 'day', block: 2, events: {}, settled: {} }; }
+  function defaultHolidays() { return { national: true, thursday: true, easterMonday: false, custom: [] }; }
+  function defaultAppearance() {
+    return { theme: 'dark', card: DEFAULT_CARD, name: '', hoyRange: 'week', fontScale: 1, tilt: true, hoyFull: false, onboarded: false, compare: null };
+  }
   function defaultState() {
     return {
       schema: SCHEMA,
       tags: defaultTags(),
       pattern: { cycle: [], start: todayKey() },
-      overrides: {},
-      notes: {},
+      overrides: {}, notes: {}, extras: {}, swaps: {},
+      holidays: defaultHolidays(),
       special: defaultSpecial(),
       car: defaultCar(),
-      appearance: { theme: 'dark', card: DEFAULT_CARD, name: '', hoyRange: 'week' },
-      lastBackup: null
+      shared: [],
+      appearance: defaultAppearance(),
+      lastBackup: null,
+      backupSnooze: null
     };
   }
 
-  /** Lista de 1 o 2 etiquetas válidas, sin repetir. Acepta el formato de la 1.0 (una cadena). */
   function normIds(v, ids) {
     const arr = Array.isArray(v) ? v : (typeof v === 'string' ? [v] : []);
     const out = [];
@@ -180,12 +211,9 @@
   }
   const cleanText = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
-  /** Comprueba y limpia unos datos (del almacenamiento o de una copia de la 1.0, 1.1 o 1.2).
-      Devuelve null si no son válidos. */
-  function normalize(raw) {
-    if (!isObj(raw) || !Array.isArray(raw.tags)) return null;
+  function normTags(list) {
     const tags = [], ids = new Set();
-    for (const t of raw.tags) {
+    for (const t of Array.isArray(list) ? list : []) {
       if (!isObj(t) || typeof t.id !== 'string' || !t.id || t.id.length > 40 || ids.has(t.id) || typeof t.name !== 'string') continue;
       const sched = isValidTime(t.start) && isValidTime(t.end);
       tags.push({
@@ -194,99 +222,145 @@
         abbr: cleanText(String(t.abbr || t.name.charAt(0) || '?'), 3) || '?',
         color: /^#[0-9a-fA-F]{6}$/.test(t.color) ? t.color.toUpperCase() : '#8E949B',
         start: sched ? t.start : null,
-        end: sched ? t.end : null
+        end: sched ? t.end : null,
+        icon: typeof t.icon === 'string' && TAG_ICONS[t.icon] ? t.icon : null
       });
       ids.add(t.id);
       if (tags.length >= 60) break;
     }
-    const p = isObj(raw.pattern) ? raw.pattern : {};
-    const cycle = (Array.isArray(p.cycle) ? p.cycle : []).map((e) => normIds(e, ids)).filter((e) => e.length).slice(0, 366);
-    const start = isValidKey(p.start) ? p.start : todayKey();
-    const overrides = {};
-    if (isObj(raw.overrides)) {
-      for (const [k, v] of Object.entries(raw.overrides)) {
-        if (!isValidKey(k)) continue;
-        const list = normIds(v, ids);
-        if (list.length) overrides[k] = list;
-      }
+    return { tags, ids };
+  }
+  function normPattern(p, ids) {
+    p = isObj(p) ? p : {};
+    return {
+      cycle: (Array.isArray(p.cycle) ? p.cycle : []).map((e) => normIds(e, ids)).filter((e) => e.length).slice(0, 366),
+      start: isValidKey(p.start) ? p.start : todayKey()
+    };
+  }
+  function normOverrides(o, ids) {
+    const out = {};
+    if (isObj(o)) for (const [k, v] of Object.entries(o)) {
+      if (!isValidKey(k)) continue;
+      const list = normIds(v, ids);
+      if (list.length) out[k] = list;
     }
+    return out;
+  }
+
+  /** Comprueba y limpia unos datos (de cualquier versión). Devuelve null si no valen. */
+  function normalize(raw) {
+    if (!isObj(raw) || !Array.isArray(raw.tags)) return null;
+    const { tags, ids } = normTags(raw.tags);
+    const pattern = normPattern(raw.pattern, ids);
+    const overrides = normOverrides(raw.overrides, ids);
     const notes = {};
-    if (isObj(raw.notes)) {
-      for (const [k, v] of Object.entries(raw.notes)) {
-        const txt = cleanText(v, 500);
-        if (isValidKey(k) && txt) notes[k] = txt;
-      }
+    if (isObj(raw.notes)) for (const [k, v] of Object.entries(raw.notes)) {
+      const txt = cleanText(v, 500);
+      if (isValidKey(k) && txt) notes[k] = txt;
     }
-    // Días especiales (1.2). Si la copia es antigua, se ponen los predeterminados.
+    const extras = {};
+    if (isObj(raw.extras)) for (const [k, v] of Object.entries(raw.extras)) {
+      const n = Math.round(Number(v));
+      if (isValidKey(k) && n > 0 && n <= 1440) extras[k] = n;
+    }
+    const swaps = {};
+    if (isObj(raw.swaps)) for (const [k, v] of Object.entries(raw.swaps)) {
+      if (!isValidKey(k) || !isObj(v)) continue;
+      const name = cleanText(v.name, 30);
+      if (!name) continue;
+      swaps[k] = { name, dir: v.dir === 'cubre' ? 'cubre' : 'cubro', settled: v.settled === true };
+    }
+    const h = isObj(raw.holidays) ? raw.holidays : {};
+    const holidays = {
+      national: h.national !== false,
+      thursday: h.thursday !== false,
+      easterMonday: h.easterMonday === true,
+      custom: (Array.isArray(h.custom) ? h.custom : []).filter((c) => isObj(c) && isValidKey(c.date)).slice(0, 60)
+        .map((c) => ({ id: typeof c.id === 'string' && c.id ? c.id.slice(0, 40) : uid(), date: c.date, name: cleanText(c.name, 40) || 'Festivo', yearly: c.yearly !== false }))
+    };
     let special = defaultSpecial();
     if (isObj(raw.special) && Array.isArray(raw.special.cats)) {
       const cats = [], cids = new Set();
       for (const c of raw.special.cats) {
         if (!isObj(c) || typeof c.id !== 'string' || !c.id || cids.has(c.id)) continue;
-        const total = Math.max(0, Math.min(366, Math.round(Number(c.total) || 0)));
-        cats.push({ id: c.id.slice(0, 40), name: cleanText(c.name, 40) || 'Sin nombre', total });
+        cats.push({ id: c.id.slice(0, 40), name: cleanText(c.name, 40) || 'Sin nombre', total: Math.max(0, Math.min(366, Math.round(Number(c.total) || 0))) });
         cids.add(c.id);
         if (cats.length >= 30) break;
       }
       const used = {};
-      if (isObj(raw.special.used)) {
-        for (const [cid, years] of Object.entries(raw.special.used)) {
-          if (!cids.has(cid) || !isObj(years)) continue;
-          used[cid] = {};
-          for (const [y, n] of Object.entries(years)) {
-            if (/^\d{4}$/.test(y)) used[cid][y] = Math.max(0, Math.min(366, Math.round(Number(n) || 0)));
-          }
-        }
+      if (isObj(raw.special.used)) for (const [cid, years] of Object.entries(raw.special.used)) {
+        if (!cids.has(cid) || !isObj(years)) continue;
+        used[cid] = {};
+        for (const [y, n] of Object.entries(years)) if (/^\d{4}$/.test(y)) used[cid][y] = Math.max(0, Math.min(366, Math.round(Number(n) || 0)));
       }
       special = { link: raw.special.link !== false, cats, used };
     }
-    // Coche compartido (1.2).
     const car = defaultCar();
     if (isObj(raw.car)) {
       const pids = new Set();
-      if (Array.isArray(raw.car.people)) {
-        for (const pp of raw.car.people) {
-          if (!isObj(pp) || typeof pp.id !== 'string' || !pp.id || pids.has(pp.id)) continue;
-          const name = cleanText(pp.name, 24);
-          if (!name) continue;
-          car.people.push({ id: pp.id.slice(0, 40), name });
-          pids.add(pp.id);
-          if (car.people.length >= 8) break;
-        }
+      for (const pp of Array.isArray(raw.car.people) ? raw.car.people : []) {
+        if (!isObj(pp) || typeof pp.id !== 'string' || !pp.id || pids.has(pp.id)) continue;
+        const name = cleanText(pp.name, 24);
+        if (!name) continue;
+        car.people.push({ id: pp.id.slice(0, 40), name });
+        pids.add(pp.id);
+        if (car.people.length >= 8) break;
       }
       car.start = isValidKey(raw.car.start) ? raw.car.start : null;
-      if (isObj(raw.car.events)) {
-        for (const [k, ev] of Object.entries(raw.car.events)) {
-          if (!isValidKey(k) || !isObj(ev)) continue;
-          if (ev.type === 'skip') car.events[k] = { type: 'skip' };
-          else if (ev.type === 'fail' && pids.has(ev.actual)) car.events[k] = { type: 'fail', actual: ev.actual, mode: ev.mode === 'auto' ? 'auto' : 'note' };
-        }
+      car.mode = ['day', 'block', 'run'].includes(raw.car.mode) ? raw.car.mode : 'day';
+      car.block = Math.max(2, Math.min(7, Math.round(Number(raw.car.block) || 2)));
+      if (isObj(raw.car.events)) for (const [k, ev] of Object.entries(raw.car.events)) {
+        if (!isValidKey(k) || !isObj(ev)) continue;
+        if (ev.type === 'skip') car.events[k] = { type: 'skip' };
+        else if (ev.type === 'fail' && pids.has(ev.actual)) car.events[k] = { type: 'fail', actual: ev.actual, mode: ev.mode === 'auto' ? 'auto' : 'note' };
       }
-      if (isObj(raw.car.settled)) {
-        for (const [k, v] of Object.entries(raw.car.settled)) if (isValidKey(k) && isValidKey(v)) car.settled[k] = v;
-      }
+      if (isObj(raw.car.settled)) for (const [k, v] of Object.entries(raw.car.settled)) if (isValidKey(k) && isValidKey(v)) car.settled[k] = v;
+    }
+    const shared = [];
+    for (const sp of Array.isArray(raw.shared) ? raw.shared.slice(0, 6) : []) {
+      const s = normShared(sp);
+      if (s) shared.push(s);
     }
     const a = isObj(raw.appearance) ? raw.appearance : {};
     const appearance = {
       theme: THEMES.some((t) => t.id === a.theme) ? a.theme : 'dark',
       card: CARD_COLORS.some((c) => c.id === a.card) ? a.card : DEFAULT_CARD,
       name: typeof a.name === 'string' ? a.name.slice(0, 28) : '',
-      hoyRange: a.hoyRange === 'month' ? 'month' : 'week'
+      hoyRange: a.hoyRange === 'month' ? 'month' : 'week',
+      fontScale: [1, 1.12, 1.25].includes(a.fontScale) ? a.fontScale : 1,
+      tilt: a.tilt !== false,
+      hoyFull: a.hoyFull === true,
+      // Quien ya usaba la app no ve la bienvenida.
+      onboarded: a.onboarded === true || pattern.cycle.length > 0 || Object.keys(overrides).length > 0,
+      compare: typeof a.compare === 'string' && shared.some((s) => s.id === a.compare) ? a.compare : null
     };
-    const lastBackup = typeof raw.lastBackup === 'string' && !isNaN(Date.parse(raw.lastBackup)) ? raw.lastBackup : null;
-    return { schema: SCHEMA, tags, pattern: { cycle, start }, overrides, notes, special, car, appearance, lastBackup };
+    const okDate = (v) => typeof v === 'string' && !isNaN(Date.parse(v)) ? v : null;
+    return { schema: SCHEMA, tags, pattern, overrides, notes, extras, swaps, holidays, special, car, shared, appearance,
+             lastBackup: okDate(raw.lastBackup), backupSnooze: okDate(raw.backupSnooze) };
+  }
+  function normShared(sp) {
+    if (!isObj(sp) || !Array.isArray(sp.tags)) return null;
+    const { tags, ids } = normTags(sp.tags);
+    if (!tags.length) return null;
+    return {
+      id: typeof sp.id === 'string' && sp.id ? sp.id.slice(0, 40) : 's-' + uid(),
+      name: cleanText(sp.name, 24) || 'Compañero',
+      tags, pattern: normPattern(sp.pattern, ids), overrides: normOverrides(sp.overrides, ids),
+      importedAt: typeof sp.importedAt === 'string' ? sp.importedAt : new Date().toISOString()
+    };
   }
 
   function load() {
     try {
       const raw = localStorage.getItem(STORE_KEY);
       if (raw) { const s = normalize(JSON.parse(raw)); if (s) return s; }
-    } catch (e) { /* datos dañados: se empieza de cero */ }
+    } catch (e) { /* datos dañados */ }
     return defaultState();
   }
   let state = load();
 
   function save() {
+    holidayCache = {};
     try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); return true; }
     catch (e) { toast('No se han podido guardar los datos en este dispositivo.'); return false; }
   }
@@ -294,30 +368,36 @@
   /* ================= Cálculo de turnos ================= */
 
   const tagById = (id) => state.tags.find((t) => t.id === id) || null;
-  /** Ordena las jornadas de un día: primero las de horario, por hora de entrada. */
   function sortIds(ids) {
     const key = (id) => { const t = tagById(id); return hasSchedule(t) ? toMin(t.start) : 9999; };
     return ids.slice().sort((a, b) => key(a) - key(b));
   }
-
-  /** Etiquetas que da el turno fijo para un día (vale para fechas pasadas y futuras). */
-  function patternIds(i) {
-    const c = state.pattern.cycle;
+  function cycleIds(pattern, i) {
+    const c = pattern.cycle;
     if (!c.length) return [];
-    const n = c.length, s = idxOf(state.pattern.start);
+    const n = c.length, s = idxOf(pattern.start);
     return c[(((i - s) % n) + n) % n];
   }
+  const patternIds = (i) => cycleIds(state.pattern, i);
   function overrideOf(i) { const k = keyOfIdx(i); return hasOwn(state.overrides, k) ? state.overrides[k] : undefined; }
   function idsFor(i) { const o = overrideOf(i); return o !== undefined ? o : patternIds(i); }
   function tagsFor(i) { return idsFor(i).map(tagById).filter(Boolean); }
-  function noteOf(i) { return state.notes[keyOfIdx(i)] || ''; }
+  const noteOf = (i) => state.notes[keyOfIdx(i)] || '';
+  const extraOf = (i) => state.extras[keyOfIdx(i)] || 0;
+  const swapOf = (i) => state.swaps[keyOfIdx(i)] || null;
   function isOffDay(i) { const t = tagsFor(i); return t.length > 0 && t.every((x) => !hasSchedule(x)); }
   function isWorkDay(i) { return tagsFor(i).some(hasSchedule); }
 
-  /** Minutos de servicio dentro de [a, b) (minutos absolutos). Los turnos que cruzan la
-      medianoche reparten sus horas entre los dos días y los solapes no se cuentan dos veces. */
-  function minutesInRange(a, b) {
-    if (b <= a) return 0;
+  /* Turno de otra persona (compartido) */
+  function sharedTags(sp, i) {
+    const k = keyOfIdx(i);
+    const ids = hasOwn(sp.overrides, k) ? sp.overrides[k] : cycleIds(sp.pattern, i);
+    return ids.map((id) => sp.tags.find((t) => t.id === id)).filter(Boolean);
+  }
+  const sharedById = (id) => state.shared.find((s) => s.id === id) || null;
+
+  /** Intervalos de servicio dentro de [a, b) (minutos absolutos), unidos sin solapes. */
+  function mergedIntervals(a, b) {
     const iv = [];
     const first = Math.floor(a / 1440) - 1, last = Math.floor((b - 1) / 1440);
     for (let i = first; i <= last; i++) {
@@ -330,23 +410,50 @@
       }
     }
     iv.sort((x, y) => x[0] - y[0]);
-    let total = 0, cs = null, ce = null;
+    const out = [];
     for (const [s, e] of iv) {
-      if (cs === null) { cs = s; ce = e; }
-      else if (s <= ce) ce = Math.max(ce, e);
-      else { total += ce - cs; cs = s; ce = e; }
+      const last2 = out[out.length - 1];
+      if (last2 && s <= last2[1]) last2[1] = Math.max(last2[1], e); else out.push([s, e]);
     }
-    if (cs !== null) total += ce - cs;
-    return total;
+    return out;
   }
-  function rangeMinutes(a, b) {
-    const now = nowAbsMin();
-    return { total: minutesInRange(a, b), worked: minutesInRange(a, Math.min(b, now)) };
+  function minutesInRange(a, b) { return b <= a ? 0 : mergedIntervals(a, b).reduce((s, [x, y]) => s + y - x, 0); }
+  /** Minutos dentro del horario nocturno (22:00–06:00). */
+  function nightOverlap(s, e) {
+    let m = 0;
+    for (let d = Math.floor(s / 1440); d <= Math.floor(e / 1440) + 1; d++) {
+      const ws = d * 1440 - 120, we = d * 1440 + 360;
+      m += Math.max(0, Math.min(e, we) - Math.max(s, ws));
+    }
+    return m;
   }
-  const monthMinutes = (y, m) => rangeMinutes(monthStartIdx(y, m) * 1440, monthStartIdx(y, m + 1) * 1440);
-  const yearMinutes = (y) => rangeMinutes(monthStartIdx(y, 0) * 1440, monthStartIdx(y + 1, 0) * 1440);
 
-  /** Próximo día sin servicio a partir de mañana. */
+  /** Estadísticas de los días [a, b): horas, horas extra, nocturnidad, festivos y fines de semana. */
+  function stats(a, b) {
+    const now = nowAbsMin(), t = todayIdx();
+    let shift = 0, shiftWorked = 0, nightMin = 0;
+    for (const [s, e] of mergedIntervals(a * 1440, b * 1440)) {
+      shift += e - s;
+      shiftWorked += Math.max(0, Math.min(e, now) - s);
+      nightMin += nightOverlap(s, e);
+    }
+    let extra = 0, extraWorked = 0, nights = 0, holWorked = 0, sat = 0, sun = 0, swapsN = 0;
+    for (let i = a; i < b; i++) {
+      const x = extraOf(i);
+      if (x) { extra += x; if (i <= t) extraWorked += x; }
+      if (swapOf(i)) swapsN++;
+      const sched = tagsFor(i).filter(hasSchedule);
+      if (!sched.length) continue;
+      if (holidayOf(i)) holWorked++;
+      const wd = partsOf(i).wd;
+      if (wd === 5) sat++; else if (wd === 6) sun++;
+      if (sched.some((tg) => { const s = i * 1440 + toMin(tg.start); return nightOverlap(s, s + shiftMin(tg)) >= 120; })) nights++;
+    }
+    return { total: shift + extra, worked: shiftWorked + extraWorked, extra, nightMin, nights, holWorked, sat, sun, swapsN };
+  }
+  const monthStats = (y, m) => stats(monthStartIdx(y, m), monthStartIdx(y, m + 1));
+  const yearStats = (y) => stats(monthStartIdx(y, 0), monthStartIdx(y + 1, 0));
+
   function nextDayOff(from) {
     for (let i = from + 1; i <= from + 400; i++) if (isOffDay(i)) return i;
     return null;
@@ -357,32 +464,80 @@
     const sch = tags.filter(hasSchedule);
     if (!sch.length) return 'Sin servicio';
     const total = sch.reduce((s, t) => s + shiftMin(t), 0);
-    // Con dos jornadas, cada horario va en su línea.
     return `${sch.map((t) => `${t.start} – ${t.end}`).join('\n')} · ${fmtDur(total)}`;
   }
+
+  /* ================= Festivos ================= */
+
+  let holidayCache = {};
+  function easter(y) {
+    const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4;
+    const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+    return Math.round(Date.UTC(y, month - 1, day) / DAY_MS);
+  }
+  function holidaysOfYear(y) {
+    if (holidayCache[y]) return holidayCache[y];
+    const map = {};
+    const hs = state.holidays;
+    const add = (i, name) => { map[keyOfIdx(i)] = name; };
+    if (hs.national) {
+      [[0, 1, 'Año Nuevo'], [0, 6, 'Epifanía del Señor'], [4, 1, 'Fiesta del Trabajo'], [7, 15, 'Asunción de la Virgen'],
+       [9, 12, 'Fiesta Nacional de España'], [10, 1, 'Todos los Santos'], [11, 6, 'Día de la Constitución'],
+       [11, 8, 'Inmaculada Concepción'], [11, 25, 'Navidad']].forEach(([m, d, n]) => add(monthStartIdx(y, m) + d - 1, n));
+      add(easter(y) - 2, 'Viernes Santo');
+    }
+    if (hs.thursday) add(easter(y) - 3, 'Jueves Santo');
+    if (hs.easterMonday) add(easter(y) + 1, 'Lunes de Pascua');
+    for (const c of hs.custom) {
+      const [cy, cm, cd] = c.date.split('-').map(Number);
+      if (c.yearly) { const k = keyOf(y, cm - 1, cd); if (isValidKey(k)) map[k] = c.name; }
+      else if (cy === y) map[c.date] = c.name;
+    }
+    holidayCache[y] = map;
+    return map;
+  }
+  function holidayOf(i) { return holidaysOfYear(partsOf(i).y)[keyOfIdx(i)] || ''; }
 
   /* ================= Días especiales ================= */
 
   const catById = (id) => state.special.cats.find((c) => c.id === id) || null;
-  /** Etiqueta del calendario con el mismo nombre que la categoría (sin tildes ni mayúsculas). */
   function linkedTag(cat) {
     if (!state.special.link) return null;
     const n = normName(cat.name);
     return state.tags.find((t) => normName(t.name) === n) || null;
   }
-  /** Días gastados de una categoría en un año: del calendario si está asociada, si no, a mano. */
   function catUsage(cat, y) {
     const tag = linkedTag(cat);
     if (tag) {
       const a = monthStartIdx(y, 0), b = monthStartIdx(y + 1, 0), t = todayIdx();
       let past = 0, future = 0;
-      for (let i = a; i < b; i++) {
-        if (idsFor(i).includes(tag.id)) { if (i <= t) past++; else future++; }
-      }
+      for (let i = a; i < b; i++) if (idsFor(i).includes(tag.id)) { if (i <= t) past++; else future++; }
       return { linked: tag, used: past + future, past, future, left: cat.total - past - future };
     }
     const used = (state.special.used[cat.id] && state.special.used[cat.id][y]) || 0;
     return { linked: null, used, past: used, future: 0, left: cat.total - used };
+  }
+
+  /* ================= Cambios con compañeros ================= */
+
+  /** Saldo por compañero: positivo, te deben días; negativo, los debes tú. */
+  function swapBalances() {
+    const bal = {};
+    for (const [k, s] of Object.entries(state.swaps)) {
+      if (s.settled) continue;
+      const n = normName(s.name);
+      bal[n] = bal[n] || { name: s.name, n: 0, items: [] };
+      bal[n].n += s.dir === 'cubro' ? 1 : -1;
+      bal[n].items.push(k);
+    }
+    return Object.values(bal).sort((x, y) => x.name.localeCompare(y.name, 'es'));
+  }
+  function swapNames() {
+    const seen = new Map();
+    for (const s of Object.values(state.swaps)) if (!seen.has(normName(s.name))) seen.set(normName(s.name), s.name);
+    return [...seen.values()].slice(0, 30);
   }
 
   /* ================= Coche compartido ================= */
@@ -390,26 +545,35 @@
   const personById = (id) => state.car.people.find((p) => p.id === id) || null;
   const personName = (id) => (personById(id) || { name: '?' }).name;
   function carReady() { return state.car.people.length >= 2 && !!state.car.start; }
+  function carModeText() {
+    const c = state.car;
+    return c.mode === 'run' ? 'Una persona por tanda de días seguidos'
+         : c.mode === 'block' ? `Una persona cada ${c.block} días de trabajo`
+         : 'Cada día de trabajo cambia';
+  }
 
-  /** Recorre los días de trabajo desde el inicio y calcula quién conduce cada uno.
-      - Cada día de trabajo le toca al siguiente de la lista.
-      - Si alguien falla y se elige «cambiar la cadencia», el que falló conduce en el
-        siguiente turno de quien le cubrió (devuelve el viaje).
-      - Si se elige «anotar», la cadencia sigue igual y queda una deuda pendiente. */
+  /** Quién conduce cada día de trabajo desde el inicio.
+      - La cadencia puede ser por día, por bloques de N días o por tandas de días seguidos.
+      - «Cambiar la cadencia»: el que falló conduce en el siguiente turno de quien le cubrió.
+      - «Anotar»: la cadencia sigue igual y queda una deuda pendiente. */
   function carSim(until) {
     const res = { trips: new Map(), debts: [], pending: [] };
     if (!carReady()) return res;
-    const order = state.car.people.map((p) => p.id);
+    const car = state.car;
+    const order = car.people.map((p) => p.id);
     const n = order.length;
-    let ptr = 0;
+    let tripNo = 0, runNo = -1, lastWork = null;
     const pending = [];
-    for (let i = idxOf(state.car.start); i <= until; i++) {
+    for (let i = idxOf(car.start); i <= until; i++) {
       if (!isWorkDay(i)) continue;
+      if (lastWork === null || i - lastWork > 1) runNo++;
+      lastWork = i;
       const key = keyOfIdx(i);
-      const ev = state.car.events[key];
+      const ev = car.events[key];
       if (ev && ev.type === 'skip') { res.trips.set(i, { skip: true }); continue; }
-      const owner = order[ptr];
-      ptr = (ptr + 1) % n;
+      const slot = car.mode === 'run' ? runNo : car.mode === 'block' ? Math.floor(tripNo / car.block) : tripNo;
+      tripNo++;
+      const owner = order[slot % n];
       let planned = owner, repayTo = null;
       const k = pending.findIndex((d) => d.creditor === owner);
       if (k >= 0) { planned = pending[k].debtor; repayTo = owner; pending.splice(k, 1); }
@@ -419,7 +583,7 @@
         trip.driver = ev.actual;
         trip.mode = ev.mode;
         if (ev.mode === 'auto') pending.push({ debtor: planned, creditor: ev.actual, from: i });
-        else res.debts.push({ debtor: planned, creditor: ev.actual, from: i, key, settled: state.car.settled[key] || null });
+        else res.debts.push({ debtor: planned, creditor: ev.actual, from: i, key, settled: car.settled[key] || null });
       }
       res.trips.set(i, trip);
     }
@@ -430,32 +594,30 @@
   /* ================= Tarjeta ================= */
 
   const colorById = (id) => CARD_COLORS.find((c) => c.id === id) || CARD_COLORS.find((c) => c.id === DEFAULT_CARD);
-
-  /** Símbolo τ de la tarjeta. */
   function tauSVG(accent) {
     return `<svg class="tcard-print" viewBox="0 0 350 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
       <text x="272" y="92" text-anchor="middle" dominant-baseline="central" font-family="Georgia, 'Noto Serif', 'Times New Roman', serif" font-weight="700" font-size="178" fill="${accent}" opacity="0.88">τ</text>
     </svg>`;
   }
-
   function cardHTML(i, opts = {}) {
     const ap = state.appearance;
     const col = colorById(opts.card || ap.card);
     const tags = opts.tags !== undefined ? opts.tags : tagsFor(i);
-    const style = `--from:${col.from};--to:${col.to}`;
     const p = partsOf(i);
     const top = i === todayIdx() ? `Hoy · ${WD_LONG[p.wd]} ${p.d}` : `${cap(WD_LONG[p.wd])} ${p.d} ${MONTHS_SHORT[p.m]}`;
     const name = dayName(tags);
     const user = (opts.name !== undefined ? opts.name : ap.name).trim();
     const el = opts.button ? 'button' : 'div';
     const attrs = opts.button ? ` data-action="day" data-idx="${i}" aria-label="${esc(top)}: ${esc(name)}. Cambiar este día"` : '';
-    return `<${el} class="tcard${tags.length > 1 ? ' two' : ''}" style="${style}"${attrs}>
+    const hol = holidayOf(i);
+    return `<${el} class="tcard${tags.length > 1 ? ' two' : ''}${opts.big ? ' big' : ''}" style="--from:${col.from};--to:${col.to}"${attrs}>
       ${tauSVG(col.accent)}
-      <div class="tcard-top">${esc(top)}</div>
+      <div class="tcard-top">${esc(top)}${hol ? ` · ${esc(hol)}` : ''}</div>
       <div class="tcard-name">${esc(name)}</div>
       <div class="tcard-time">${esc(dayTime(tags))}</div>
       <div class="tcard-user">${esc(user.toLocaleUpperCase('es-ES'))}</div>
       <div class="tcard-abbr">${tags.length ? esc(tags.map((t) => t.abbr).join('·')) : '–'}</div>
+      <span class="tcard-shine" aria-hidden="true"></span>
     </${el}>`;
   }
 
@@ -468,21 +630,24 @@
   let diasYear = partsOf(todayIdx()).y;
   let ajustesTab = 'turno';
   let installPrompt = null;
+  let slideDir = null;
 
-  const NOTE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M8 12h8M8 16h5"/></svg>';
   const ARROW_L = '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>';
   const ARROW_R = '<svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>';
+  const EXPAND = '<svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+  const slideCls = () => (slideDir && !reducedMotion() ? ` slide-${slideDir}` : '');
 
   function dayMarks(i) {
     return (overrideOf(i) !== undefined ? '<i class="mark" title="Cambio de un día"></i>' : '') +
-           (noteOf(i) ? '<i class="nmark" title="Tiene nota"></i>' : '');
+           (noteOf(i) ? '<i class="nmark" title="Tiene nota"></i>' : '') +
+           (extraOf(i) || swapOf(i) ? '<i class="xmark" title="Horas extra o cambio con compañero"></i>' : '');
   }
   function dayLabel(i) {
     const t = tagsFor(i);
-    return `${fmtLongDate(i)}${t.length ? ': ' + dayName(t) : ''}${overrideOf(i) !== undefined ? ' (cambio de un día)' : ''}${noteOf(i) ? '. Nota: ' + noteOf(i) : ''}`;
+    const hol = holidayOf(i);
+    return `${fmtLongDate(i)}${hol ? ' (' + hol + ')' : ''}${t.length ? ': ' + dayName(t) : ''}${overrideOf(i) !== undefined ? ' (cambio de un día)' : ''}${extraOf(i) ? '. Horas extra: ' + fmtDur(extraOf(i)) : ''}${noteOf(i) ? '. Nota: ' + noteOf(i) : ''}`;
   }
 
-  /** Notas de un intervalo, a la vista. */
   function notesListHTML(a, b, title) {
     const t = todayIdx();
     let rows = '';
@@ -495,8 +660,7 @@
         <span class="txt">${esc(note)}</span>
       </button>`;
     }
-    if (!rows) return '';
-    return `<div class="panel"><h2 class="label">${esc(title)}</h2><div class="notes-list">${rows}</div></div>`;
+    return rows ? `<div class="panel"><h2 class="label">${esc(title)}</h2><div class="notes-list">${rows}</div></div>` : '';
   }
 
   function weekHTML(t) {
@@ -504,7 +668,7 @@
     let html = '';
     for (let i = mon; i < mon + 7; i++) {
       const q = partsOf(i);
-      html += `<button class="wday${i === t ? ' is-today' : ''}" data-action="day" data-idx="${i}" aria-label="${esc(dayLabel(i))}">
+      html += `<button class="wday${i === t ? ' is-today' : ''}${holidayOf(i) ? ' is-hol' : ''}" data-action="day" data-idx="${i}" aria-label="${esc(dayLabel(i))}">
         ${dayMarks(i)}
         <span class="wday-n">${WD_INIT[q.wd]}</span>
         <span class="wday-d num">${q.d}</span>
@@ -517,20 +681,27 @@
   function monthGridHTML(y, m, opts = {}) {
     const first = monthStartIdx(y, m), next = monthStartIdx(y, m + 1);
     const t = todayIdx();
+    const cmp = opts.compare ? sharedById(opts.compare) : null;
     let cells = WD_INIT.map((d) => `<div class="cal-h">${d}</div>`).join('');
     for (let k = 0; k < partsOf(first).wd; k++) cells += '<div class="mday is-other" aria-hidden="true"></div>';
     for (let i = first; i < next; i++) {
       const tags = tagsFor(i);
       const c = tags[0];
       const bg = c ? `background:${rgba(c.color, 0.16)};border-color:${rgba(c.color, 0.38)}` : '';
-      const cls = (i === t ? ' is-today' : '') + (opts.dimPast && i < t ? ' is-past' : '');
+      let other = '', both = false;
+      if (cmp) {
+        const ot = sharedTags(cmp, i);
+        other = `<span class="cmp">${chips(ot)}</span>`;
+        both = isOffDay(i) && ot.length > 0 && ot.every((x) => !hasSchedule(x));
+      }
+      const cls = (i === t ? ' is-today' : '') + (opts.dimPast && i < t ? ' is-past' : '') + (holidayOf(i) ? ' is-hol' : '') + (both ? ' both-off' : '') + (cmp ? ' has-cmp' : '');
       cells += `<button class="mday${cls}" style="${bg}" data-action="day" data-idx="${i}" aria-label="${esc(dayLabel(i))}">
         ${dayMarks(i)}
         <span class="mday-d num">${partsOf(i).d}</span>
-        ${chips(tags)}
+        ${chips(tags)}${other}
       </button>`;
     }
-    return `<div class="cal${opts.compact ? ' compact' : ''}">${cells}</div>`;
+    return `<div class="cal${opts.compact ? ' compact' : ''}${opts.anim ? slideCls() : ''}">${cells}</div>`;
   }
 
   function statHours(mm, label) {
@@ -538,6 +709,17 @@
     return `<div class="stat-value num">${durHTML(mm.worked)}</div>
       <div class="stat-sub">trabajadas de <span class="num">${esc(fmtDur(mm.total))}</span> ${label}</div>
       <div class="bar" aria-hidden="true"><span style="width:${pct.toFixed(1)}%"></span></div>`;
+  }
+
+  function backupReminderHTML() {
+    const hasData = state.pattern.cycle.length || Object.keys(state.overrides).length || Object.keys(state.notes).length;
+    if (!hasData) return '';
+    const now = Date.now();
+    if (state.backupSnooze && now - Date.parse(state.backupSnooze) < 7 * DAY_MS) return '';
+    const last = state.lastBackup ? Date.parse(state.lastBackup) : null;
+    if (last && now - last < BACKUP_DAYS * DAY_MS) return '';
+    const txt = last ? `Hace ${Math.floor((now - last) / DAY_MS)} días que no haces una copia de seguridad.` : 'Todavía no has hecho ninguna copia de seguridad.';
+    return `<div class="notice"><span>${txt}</span><span class="nav-btns"><button class="btn btn-ghost" data-action="backup-snooze">Luego</button><button class="btn" data-action="export">Copia</button></span></div>`;
   }
 
   function renderHoy() {
@@ -564,7 +746,9 @@
       : notesListHTML(mon, mon + 7, 'Notas de la semana');
 
     $('#view-hoy').innerHTML = `
-      ${cardHTML(t, { button: true })}
+      <div class="card-wrap">${cardHTML(t, { button: true })}
+        <button class="card-expand" data-action="focus-open" aria-label="Ver la tarjeta a pantalla completa">${EXPAND}</button></div>
+      ${backupReminderHTML()}
       ${setup}
       ${carLine}
       <div class="panel">
@@ -580,9 +764,9 @@
       ${notes}
       <div class="grid-2">
         <div class="panel"><h2 class="label">Próximo libre</h2>${offHTML}</div>
-        <div class="panel"><h2 class="label">Horas del mes</h2>${statHours(monthMinutes(p.y, p.m), `en ${MONTHS[p.m]}`)}</div>
+        <div class="panel"><h2 class="label">Horas del mes</h2>${statHours(monthStats(p.y, p.m), `en ${MONTHS[p.m]}`)}</div>
       </div>
-      <div class="panel"><h2 class="label">Horas del año</h2>${statHours(yearMinutes(p.y), `en <span class="num">${p.y}</span>`)}</div>`;
+      <div class="panel"><h2 class="label">Horas del año</h2>${statHours(yearStats(p.y), `en <span class="num">${p.y}</span>`)}</div>`;
   }
 
   function legendHTML(first, next) {
@@ -596,12 +780,39 @@
       </div>`).join('') || '<p class="muted small">No hay etiquetas.</p>';
   }
 
+  function turnicidadHTML(st) {
+    return `<div class="kv kv-4">
+      <div class="kv-item"><div class="k">Noches</div><div class="v num">${st.nights}</div></div>
+      <div class="kv-item"><div class="k">H. nocturnas</div><div class="v num">${durHTML(st.nightMin)}</div></div>
+      <div class="kv-item"><div class="k">Festivos trab.</div><div class="v num">${st.holWorked}</div></div>
+      <div class="kv-item"><div class="k">Sáb · dom</div><div class="v num">${st.sat} · ${st.sun}</div></div>
+    </div>
+    <p class="hint">Horas nocturnas: entre las 22:00 y las 06:00. Noches: días con al menos 2 h en ese horario. Revisa siempre la nómina con los criterios de tu unidad.</p>`;
+  }
+
   function renderMes() {
     const { y, m } = monthView;
     const first = monthStartIdx(y, m), next = monthStartIdx(y, m + 1);
     let changes = 0, notes = 0;
     for (let i = first; i < next; i++) { if (overrideOf(i) !== undefined) changes++; if (noteOf(i)) notes++; }
-    const mm = monthMinutes(y, m);
+    const st = monthStats(y, m);
+    const cmpId = state.appearance.compare;
+    const cmp = cmpId ? sharedById(cmpId) : null;
+    let compareHTML = '';
+    if (state.shared.length) {
+      const opts = [`<button data-action="compare" data-id="" aria-pressed="${!cmp}">Solo yo</button>`]
+        .concat(state.shared.map((s) => `<button data-action="compare" data-id="${esc(s.id)}" aria-pressed="${cmp && cmp.id === s.id}">${esc(s.name)}</button>`)).join('');
+      let together = '';
+      if (cmp) {
+        const days = [];
+        for (let i = first; i < next; i++) {
+          const ot = sharedTags(cmp, i);
+          if (isOffDay(i) && ot.length && ot.every((x) => !hasSchedule(x))) days.push(partsOf(i).d);
+        }
+        together = `<p class="hint">Libres los dos: ${days.length ? `<b class="num">${days.length}</b> ${days.length === 1 ? 'día' : 'días'} (${days.join(', ')})` : 'ningún día este mes'}. La fila pequeña de cada día es el turno de ${esc(cmp.name)}.</p>`;
+      }
+      compareHTML = `<div class="panel"><h2 class="label">Comparar con</h2><div class="seg seg-wrap" role="group" aria-label="Comparar con">${opts}</div>${together}</div>`;
+    }
     $('#view-mes').innerHTML = `
       <div class="page-head">
         <div>
@@ -614,17 +825,24 @@
           <button class="btn btn-icon" data-action="month-next" aria-label="Mes siguiente">${ARROW_R}</button>
         </div>
       </div>
-      ${monthGridHTML(y, m)}
+      <div class="swipe-area">${monthGridHTML(y, m, { compare: cmp && cmp.id, anim: true })}</div>
+      <div class="btn-row">
+        <button class="btn" data-action="fill-open">Rellenar varios días</button>
+        <button class="btn" data-action="print-month">Imprimir o PDF</button>
+      </div>
+      ${compareHTML}
       ${notesListHTML(first, next, `Notas de ${MONTHS[m]}`)}
       <div class="panel">
         <div class="kv">
-          <div class="kv-item"><div class="k">Previstas</div><div class="v num">${durHTML(mm.total)}</div></div>
-          <div class="kv-item"><div class="k">Trabajadas</div><div class="v num">${durHTML(mm.worked)}</div></div>
-          <div class="kv-item"><div class="k">Cambios · notas</div><div class="v num">${changes} · ${notes}</div></div>
+          <div class="kv-item"><div class="k">Previstas</div><div class="v num">${durHTML(st.total)}</div></div>
+          <div class="kv-item"><div class="k">Trabajadas</div><div class="v num">${durHTML(st.worked)}</div></div>
+          <div class="kv-item"><div class="k">Horas extra</div><div class="v num">${durHTML(st.extra)}</div></div>
         </div>
+        <p class="hint">${changes} ${changes === 1 ? 'día cambiado' : 'días cambiados'} · ${notes} ${notes === 1 ? 'nota' : 'notas'}. Las horas extra están incluidas en las previstas.</p>
       </div>
+      <div class="panel"><h2 class="label">Turnicidad y nocturnidad</h2>${turnicidadHTML(st)}</div>
       <div class="panel"><h2 class="label">Leyenda</h2>${legendHTML(first, next)}</div>
-      <p class="hint">Toca un día para sustituir su jornada, poner dos o escribir una nota. Un punto indica un cambio; una raya, una nota.</p>`;
+      <p class="hint">Toca un día para cambiarlo. Desliza a los lados para cambiar de mes. Punto: cambio · raya: nota · punto rojo: horas extra o cambio con compañero · número en rojo: festivo.</p>`;
   }
 
   function miniMonthHTML(y, m) {
@@ -638,11 +856,10 @@
       let style = '';
       if (tags.length === 1) style = `background:${tags[0].color};color:${inkOn(tags[0].color)}`;
       else if (tags.length > 1) style = `background:linear-gradient(135deg,${tags[0].color} 50%,${tags[1].color} 50%);color:${inkOn(tags[0].color)}`;
-      cells += `<button class="mini-d${i === t ? ' is-today' : ''}" style="${style}" data-action="day" data-idx="${i}" aria-label="${esc(dayLabel(i))}">${partsOf(i).d}</button>`;
+      cells += `<button class="mini-d${i === t ? ' is-today' : ''}${holidayOf(i) ? ' is-hol' : ''}" style="${style}" data-action="day" data-idx="${i}" aria-label="${esc(dayLabel(i))}">${partsOf(i).d}</button>`;
     }
-    const isCur = p.y === y && p.m === m;
     return `<div class="mini">
-      <button class="mini-title${isCur ? ' is-current' : ''}" data-action="goto-month" data-y="${y}" data-m="${m}">${MONTHS[m]}</button>
+      <button class="mini-title${p.y === y && p.m === m ? ' is-current' : ''}" data-action="goto-month" data-y="${y}" data-m="${m}">${MONTHS[m]}</button>
       <div class="mini-grid">${cells}</div>
     </div>`;
   }
@@ -650,9 +867,19 @@
   function renderAno() {
     const y = yearView;
     const first = monthStartIdx(y, 0), next = monthStartIdx(y + 1, 0);
-    const ym = yearMinutes(y);
+    const st = yearStats(y);
     let months = '';
     for (let m = 0; m < 12; m++) months += miniMonthHTML(y, m);
+    // Resumen anual
+    const cats = state.special.cats.map((c) => { const u = catUsage(c, y); return `<div class="count-row"><span>${esc(c.name)}</span><b class="num">${u.used} de ${c.total}</b></div>`; }).join('');
+    let carRows = '';
+    if (carReady()) {
+      const sim = carSim(Math.min(next - 1, todayIdx()));
+      const counts = {};
+      for (const [i, tr] of sim.trips) if (i >= first && i < next && !tr.skip) counts[tr.driver] = (counts[tr.driver] || 0) + 1;
+      carRows = `<h3 class="sub-label">Viajes de coche hasta hoy</h3>` + state.car.people.map((pp) => `<div class="count-row"><span>${esc(pp.name)}</span><b class="num">${counts[pp.id] || 0}</b></div>`).join('');
+    }
+    const hol = Object.entries(holidaysOfYear(y)).sort();
     $('#view-ano').innerHTML = `
       <div class="page-head">
         <div><p class="kicker">Año</p><h1 class="page-title num">${y}</h1></div>
@@ -662,19 +889,27 @@
           <button class="btn btn-icon" data-action="year-next" aria-label="Año siguiente">${ARROW_R}</button>
         </div>
       </div>
-      <div class="year">${months}</div>
+      <div class="swipe-area"><div class="year${slideCls()}">${months}</div></div>
       <div class="panel">
+        <h2 class="label">Resumen de ${y}</h2>
         <div class="kv">
-          <div class="kv-item"><div class="k">Previstas</div><div class="v num">${durHTML(ym.total)}</div></div>
-          <div class="kv-item"><div class="k">Trabajadas</div><div class="v num">${durHTML(ym.worked)}</div></div>
-          <div class="kv-item"><div class="k">Días</div><div class="v num">${next - first}</div></div>
+          <div class="kv-item"><div class="k">Previstas</div><div class="v num">${durHTML(st.total)}</div></div>
+          <div class="kv-item"><div class="k">Trabajadas</div><div class="v num">${durHTML(st.worked)}</div></div>
+          <div class="kv-item"><div class="k">Horas extra</div><div class="v num">${durHTML(st.extra)}</div></div>
         </div>
+        <div style="margin-top:14px">${turnicidadHTML(st)}</div>
+        <h3 class="sub-label">Días especiales</h3>${cats || '<p class="muted small">Sin categorías.</p>'}
+        <h3 class="sub-label">Cambios con compañeros</h3><div class="count-row"><span>Días con cambio</span><b class="num">${st.swapsN}</b></div>
+        ${carRows}
       </div>
       <div class="panel"><h2 class="label">Días por etiqueta en ${y}</h2>${legendHTML(first, next)}</div>
-      <p class="hint">Toca un mes para verlo entero o un día para cambiarlo.</p>`;
+      <div class="panel"><h2 class="label">Festivos de ${y}</h2>
+        ${hol.map(([k, n]) => `<div class="count-row"><span>${esc(n)}</span><span class="muted num">${esc(fmtShort(idxOf(k)))}</span></div>`).join('') || '<p class="muted small">Sin festivos. Actívalos en la pestaña Días.</p>'}
+      </div>
+      <p class="hint">Toca un mes para verlo entero o un día para cambiarlo. Desliza a los lados para cambiar de año.</p>`;
   }
 
-  /* ----- Días especiales ----- */
+  /* ----- Días: permisos, festivos y cambios con compañeros ----- */
 
   function renderDias() {
     const y = diasYear;
@@ -705,9 +940,23 @@
       </div>`;
     }).join('');
 
+    const hs = state.holidays;
+    const custom = hs.custom.map((c) => `<div class="count-row"><span>${esc(c.name)}<br><span class="small muted">${esc(c.yearly ? `${partsOf(idxOf(c.date)).d} de ${MONTHS[partsOf(idxOf(c.date)).m]}, cada año` : fmtLongDate(idxOf(c.date)))}</span></span>
+      <button class="btn btn-ghost" data-action="hol-del" data-id="${esc(c.id)}" aria-label="Quitar ${esc(c.name)}">Quitar</button></div>`).join('');
+
+    const bal = swapBalances();
+    const balHTML = bal.length ? bal.map((b) => {
+      const txt = b.n > 0 ? `te debe ${b.n} ${b.n === 1 ? 'día' : 'días'}` : b.n < 0 ? `le debes ${-b.n} ${b.n === -1 ? 'día' : 'días'}` : 'estáis en paz';
+      const items = b.items.sort().map((k) => {
+        const s = state.swaps[k];
+        return `<div class="swap-item"><span>${esc(fmtShort(idxOf(k)))} · ${s.dir === 'cubro' ? 'le cubriste tú' : 'te cubrió'}</span><button class="btn btn-ghost" data-action="swap-settle" data-key="${k}">Devuelto</button></div>`;
+      }).join('');
+      return `<div class="swap-person"><div class="row-between"><b>${esc(b.name)}</b><span class="${b.n < 0 ? 'warn' : 'muted'} small">${txt}</span></div>${items}</div>`;
+    }).join('') : '<p class="muted small" style="margin:0">Sin cambios pendientes. Anótalos al tocar un día del calendario.</p>';
+
     $('#view-dias').innerHTML = `
       <div class="page-head">
-        <div><p class="kicker">Permisos y vacaciones</p><h1 class="page-title">Días <span class="num">${y}</span></h1></div>
+        <div><p class="kicker">Permisos, festivos y cambios</p><h1 class="page-title">Días <span class="num">${y}</span></h1></div>
         <div class="nav-btns">
           <button class="btn btn-icon" data-action="dias-prev" aria-label="Año anterior">${ARROW_L}</button>
           <button class="btn btn-icon" data-action="dias-next" aria-label="Año siguiente">${ARROW_R}</button>
@@ -719,7 +968,22 @@
       </div>
       ${cats || '<p class="hint">No hay categorías.</p>'}
       <div class="btn-row"><button class="btn" data-action="cat-new">Añadir categoría</button></div>
-      <p class="hint">Los totales son los días que te corresponden cada año; tócalos para cambiarlos. Revisa que coincidan con lo que te reconoce tu unidad.</p>`;
+
+      <div class="panel" style="margin-top:22px">
+        <h2 class="label">Cambios con compañeros</h2>
+        ${balHTML}
+      </div>
+
+      <div class="panel">
+        <h2 class="label">Festivos</h2>
+        <label class="switch" style="margin-top:0"><span>Festivos nacionales</span><input type="checkbox" data-hol="national" ${hs.national ? 'checked' : ''}></label>
+        <label class="switch"><span>Jueves Santo <span class="small muted">(casi todas las comunidades)</span></span><input type="checkbox" data-hol="thursday" ${hs.thursday ? 'checked' : ''}></label>
+        <label class="switch"><span>Lunes de Pascua <span class="small muted">(Cataluña, C. Valenciana, Navarra, País Vasco, Baleares…)</span></span><input type="checkbox" data-hol="easterMonday" ${hs.easterMonday ? 'checked' : ''}></label>
+        <h3 class="sub-label">Festivos de tu comunidad y tu localidad</h3>
+        ${custom || '<p class="muted small" style="margin:0">Añade los autonómicos y locales de tu destino.</p>'}
+        <div class="btn-row"><button class="btn" data-action="hol-new">Añadir festivo</button></div>
+      </div>
+      <p class="hint">Revisa que los totales coincidan con lo que te reconoce tu unidad. Desliza a los lados para cambiar de año.</p>`;
   }
 
   function openCatSheet(id) {
@@ -739,7 +1003,6 @@
         </div>
       </form>`, { type: 'cat', id });
   }
-
   function saveCat(form) {
     const name = form.name.value.trim().slice(0, 40);
     const total = Math.round(Number(form.total.value));
@@ -752,6 +1015,27 @@
     toast(id ? 'Categoría guardada' : 'Categoría creada');
   }
 
+  function openHolSheet() {
+    openSheet(`
+      <h2 class="sheet-title" id="sheetTitle">Añadir festivo</h2>
+      <form id="holForm" novalidate>
+        <label class="field"><span>Nombre</span><input class="input" name="name" maxlength="40" placeholder="San Isidro" autocomplete="off"></label>
+        <label class="field"><span>Fecha</span><input class="input" type="date" name="date" value="${todayKey()}"></label>
+        <label class="switch"><span>Se repite cada año en la misma fecha</span><input type="checkbox" name="yearly" checked></label>
+        <p class="hint">Los festivos que cambian de fecha (por ejemplo, los que dependen de la Semana Santa) añádelos sin repetir, uno por año.</p>
+        <p class="error" id="holError" role="alert"></p>
+        <div class="btn-row"><button type="submit" class="btn btn-primary">Añadir</button><button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button></div>
+      </form>`, { type: 'hol' });
+  }
+  function saveHol(form) {
+    const name = form.name.value.trim().slice(0, 40);
+    if (!name) { $('#holError').textContent = 'Escribe un nombre.'; return; }
+    if (!isValidKey(form.date.value)) { $('#holError').textContent = 'Elige la fecha.'; return; }
+    if (state.holidays.custom.length >= 60) { $('#holError').textContent = 'Has llegado al máximo de 60 festivos.'; return; }
+    state.holidays.custom.push({ id: uid(), date: form.date.value, name, yearly: form.yearly.checked });
+    save(); closeSheet(); render(); toast('Festivo añadido');
+  }
+
   /* ----- Coche compartido ----- */
 
   function renderCoche() {
@@ -761,7 +1045,7 @@
         <div class="page-head"><div><p class="kicker">Coche compartido</p><h1 class="page-title">Coche</h1></div></div>
         <div class="panel">
           <p style="margin-top:0">Lleva la cuenta de quién se lleva el coche en cada turno.</p>
-          <p class="hint">Cada día de trabajo (con horario en tu calendario) conduce el siguiente de la lista. Si alguien falla, marcas quién se llevó el coche y eliges entre cambiar la cadencia para que devuelva el viaje o seguir igual y anotar que lo debe.</p>
+          <p class="hint">Eliges el orden y la cadencia: que cambie cada día, cada varios días o en cada tanda de días seguidos. Si alguien falla, marcas quién se llevó el coche y eliges entre cambiar la cadencia para que devuelva el viaje o seguir igual y anotar que lo debe.</p>
           <div class="btn-row"><button class="btn btn-primary" data-action="car-setup">Configurar el grupo</button></div>
         </div>`;
       return;
@@ -782,7 +1066,7 @@
     const row = (i) => {
       const tr = sim.trips.get(i);
       let who, st = '';
-      if (tr.skip) { who = '<span class="muted">Sin coche compartido</span>'; }
+      if (tr.skip) who = '<span class="muted">Sin coche compartido</span>';
       else {
         who = esc(personName(tr.driver));
         if (tr.failed) st = `<span class="st warn">Falló ${esc(personName(tr.failed))} · ${tr.mode === 'auto' ? 'devolverá el viaje' : 'debe un viaje'}</span>`;
@@ -810,7 +1094,7 @@
     $('#view-coche').innerHTML = `
       <div class="page-head"><div><p class="kicker">Coche compartido</p><h1 class="page-title">Coche</h1></div>
         <div class="nav-btns"><button class="btn" data-action="car-setup">Editar grupo</button></div></div>
-      <div class="panel">${hero}</div>
+      <div class="panel">${hero}<p class="hint">${esc(carModeText())}.</p></div>
       <div class="panel">
         <h2 class="label">Viajes</h2>
         ${past.map(row).join('')}${next.map(row).join('') || '<p class="muted small">Sin viajes próximos.</p>'}
@@ -820,9 +1104,10 @@
       <div class="panel"><h2 class="label">Viajes hechos desde el ${esc(fmtShort(idxOf(car.start)))}</h2>${countHTML}</div>`;
   }
 
-  function openCarSetup(names) {
+  function openCarSetup(names, draft) {
     const car = state.car;
     const list = names || (car.people.length ? car.people.map((p) => p.name) : ['', '']);
+    const d = draft || { mode: car.mode, block: car.block, start: car.start || todayKey() };
     const rows = list.map((n, k) => `<div class="person-row">
         <span class="n num">${k + 1}</span>
         <input class="input" name="person" maxlength="24" value="${esc(n)}" placeholder="${['Pedro', 'Antonio', 'Juan', 'Luis'][k] || 'Nombre'}" autocomplete="off">
@@ -834,8 +1119,17 @@
         <p class="hint" style="margin-top:6px">En el orden en que se turnan el coche. El primero conduce el primer día de trabajo a partir de la fecha de inicio.</p>
         <div class="people" style="margin-top:12px">${rows}</div>
         <div class="btn-row" style="margin-top:8px">${list.length < 8 ? '<button type="button" class="btn" data-action="car-add-person">Añadir persona</button>' : ''}</div>
+        <label class="field"><span>Cadencia</span>
+          <select class="input" name="mode">
+            <option value="day" ${d.mode === 'day' ? 'selected' : ''}>Cada día de trabajo cambia</option>
+            <option value="block" ${d.mode === 'block' ? 'selected' : ''}>Cada uno se lo lleva varios días seguidos</option>
+            <option value="run" ${d.mode === 'run' ? 'selected' : ''}>Cada uno, una tanda completa de días de trabajo</option>
+          </select></label>
+        <label class="field" id="blockField" ${d.mode === 'block' ? '' : 'hidden'}><span>Días seguidos por persona</span>
+          <input class="input num" type="number" name="block" min="2" max="7" step="1" inputmode="numeric" value="${d.block}"></label>
+        <p class="hint" id="modeHint"></p>
         <label class="field"><span>Primer día de la cadencia</span>
-          <input class="input" type="date" name="start" value="${esc(car.start || todayKey())}"></label>
+          <input class="input" type="date" name="start" value="${esc(d.start)}"></label>
         <p class="error" id="carError" role="alert"></p>
         <div class="btn-row">
           <button type="submit" class="btn btn-primary">Guardar</button>
@@ -843,8 +1137,20 @@
           ${car.people.length ? '<button type="button" class="btn btn-danger" data-action="car-reset" style="margin-left:auto">Borrar grupo</button>' : ''}
         </div>
       </form>`, { type: 'car' });
+    updateCarHint();
+  }
+  function updateCarHint() {
+    const f = $('#carForm');
+    if (!f) return;
+    const mode = f.mode.value;
+    $('#blockField').hidden = mode !== 'block';
+    const n = Math.max(2, Math.min(7, Math.round(Number(f.block.value) || 2)));
+    $('#modeHint').textContent = mode === 'day' ? 'Ejemplo con dos personas: A, B, A, B…'
+      : mode === 'block' ? `Ejemplo con dos personas: ${Array(n).fill('A').join(', ')}, ${Array(n).fill('B').join(', ')}…`
+      : 'Cada bloque de días de trabajo seguidos (por ejemplo, dos mañanas) es para una persona; tras los días libres, le toca a la siguiente.';
   }
   const carFormNames = () => [...document.querySelectorAll('#carForm [name="person"]')].map((x) => x.value);
+  const carFormDraft = () => { const f = $('#carForm'); return { mode: f.mode.value, block: Number(f.block.value) || 2, start: f.start.value }; };
 
   function saveCar(form) {
     const names = carFormNames().map((n) => n.trim().slice(0, 24)).filter(Boolean);
@@ -853,7 +1159,6 @@
     if (new Set(lower).size !== lower.length) { $('#carError').textContent = 'Hay nombres repetidos.'; return; }
     if (!isValidKey(form.start.value)) { $('#carError').textContent = 'Elige el primer día.'; return; }
     const old = state.car.people;
-    // Se conservan los identificadores de las personas que siguen (por nombre).
     const people = names.map((name) => {
       const prev = old.find((p) => normName(p.name) === normName(name));
       return { id: prev ? prev.id : 'p-' + uid(), name };
@@ -862,6 +1167,8 @@
     for (const [k, ev] of Object.entries(state.car.events)) if (ev.type === 'fail' && !ids.has(ev.actual)) delete state.car.events[k];
     state.car.people = people;
     state.car.start = form.start.value;
+    state.car.mode = ['day', 'block', 'run'].includes(form.mode.value) ? form.mode.value : 'day';
+    state.car.block = Math.max(2, Math.min(7, Math.round(Number(form.block.value) || 2)));
     save(); closeSheet(); render();
     toast('Grupo guardado');
   }
@@ -870,8 +1177,6 @@
     const sim = carSim(i);
     const tr = sim.trips.get(i);
     if (!tr) return;
-    const key = keyOfIdx(i);
-    const ev = state.car.events[key];
     const title = `<h2 class="sheet-title" id="sheetTitle">${esc(fmtLongDate(i))}</h2>`;
     let body = '';
     if (tr.skip) {
@@ -898,16 +1203,12 @@
         <button class="opt" data-action="trip-skip"><b>No se compartió coche</b><span>Ese día no cuenta y la cadencia no avanza.</span></button>
         <div class="btn-row"><button class="btn btn-ghost" data-action="close-sheet">Cerrar</button></div>`;
     }
-    void ev;
     const wasOpen = !$('#sheet').hidden && sheetCtx && sheetCtx.type === 'trip';
     if (wasOpen) {
       $('#sheetBody').innerHTML = '<div class="sheet-grip"></div>' + title + body;
       sheetCtx = { type: 'trip', idx: i, step, actual };
-    } else {
-      openSheet(title + body, { type: 'trip', idx: i, step, actual });
-    }
+    } else openSheet(title + body, { type: 'trip', idx: i, step, actual });
   }
-
   function setCarEvent(i, ev) {
     const key = keyOfIdx(i);
     const prev = state.car.events[key];
@@ -919,7 +1220,7 @@
     });
   }
 
-  /* ----- Ajustes (turno, apariencia y datos) ----- */
+  /* ----- Ajustes ----- */
 
   function turnoHTML() {
     const c = state.pattern.cycle;
@@ -933,11 +1234,9 @@
     const add = state.tags.map((tag) => `<button class="add-tag" data-action="cycle-add" data-id="${esc(tag.id)}">${chip(tag)}${esc(tag.name)}</button>`).join('');
     const t = todayIdx();
     let strip = '';
-    if (c.length) {
-      for (let i = t; i < t + 14; i++) {
-        const q = partsOf(i);
-        strip += `<div class="strip-day"><span>${WD_INIT[q.wd]} <span class="num">${q.d}</span></span>${chips(patternIds(i).map(tagById).filter(Boolean), '', true)}</div>`;
-      }
+    if (c.length) for (let i = t; i < t + 14; i++) {
+      const q = partsOf(i);
+      strip += `<div class="strip-day"><span>${WD_INIT[q.wd]} <span class="num">${q.d}</span></span>${chips(patternIds(i).map(tagById).filter(Boolean), '', true)}</div>`;
     }
     const tags = state.tags.map((tag) => `
       <button class="tag-row" data-action="tag-edit" data-id="${esc(tag.id)}">
@@ -956,8 +1255,7 @@
                      : '<button class="btn" data-action="cycle-example">Usar ejemplo: M M T T N N L L L L</button>'}
         </div>
         <label class="field"><span>Primer día del ciclo</span>
-          <input class="input" type="date" id="patternStart" value="${esc(state.pattern.start)}" required>
-        </label>
+          <input class="input" type="date" id="patternStart" value="${esc(state.pattern.start)}" required></label>
       </div>
       ${c.length ? `<div class="panel"><h2 class="label">Próximos 14 días según el turno fijo</h2><div class="strip">${strip}</div></div>` : ''}
       <div class="panel">
@@ -977,19 +1275,29 @@
           ${esc(c.name)}
         </button>`).join('')}</div>`).join('');
     const themes = THEMES.map((th) => `<button data-action="set-theme" data-id="${th.id}" aria-pressed="${ap.theme === th.id}">${th.name}</button>`).join('');
+    const sizes = [[1, 'Normal'], [1.12, 'Grande'], [1.25, 'Muy grande']].map(([v, n]) => `<button data-action="font-scale" data-id="${v}" aria-pressed="${ap.fontScale === v}">${n}</button>`).join('');
+    const group = colorById(ap.card).group;
     return `
       <div id="previewCard">${cardHTML(t)}</div>
       <div class="panel">
         <label class="field" style="margin-top:0"><span>Nombre grabado en la tarjeta</span>
-          <input class="input" id="userName" type="text" maxlength="28" autocomplete="off" placeholder="Á. García" value="${esc(ap.name)}">
-        </label>
+          <input class="input" id="userName" type="text" maxlength="28" autocomplete="off" placeholder="Á. García" value="${esc(ap.name)}"></label>
+        <label class="switch"><span>Brillo de la tarjeta al mover el móvil</span><input type="checkbox" id="tiltToggle" ${ap.tilt ? 'checked' : ''}></label>
+        <label class="switch"><span>Abrir Hoy con la tarjeta a pantalla completa</span><input type="checkbox" id="hoyFullToggle" ${ap.hoyFull ? 'checked' : ''}></label>
       </div>
       <div class="panel">
         <h2 class="label">Tema</h2>
         <div class="seg full" role="group" aria-label="Tema">${themes}</div>
         <p class="hint">Pure noir usa negro puro: en pantallas OLED ahorra batería.</p>
+        <h2 class="label" style="margin-top:18px">Tamaño de letra</h2>
+        <div class="seg full" role="group" aria-label="Tamaño de letra">${sizes}</div>
       </div>
-      <div class="panel"><h2 class="label">Color de la tarjeta</h2>${swatches}</div>`;
+      <div class="panel"><h2 class="label">Color de la tarjeta</h2>${swatches}</div>
+      <div class="panel">
+        <h2 class="label">Etiquetas a juego</h2>
+        <p style="margin:0">Colorea todas tus etiquetas con la colección <b>${esc(group)}</b>, la de tu tarjeta.</p>
+        <div class="btn-row"><button class="btn" data-action="colorize">Colorear con ${esc(group)}</button></div>
+      </div>`;
   }
 
   function isStandalone() {
@@ -1006,27 +1314,41 @@
   }
 
   function datosHTML() {
-    const last = state.lastBackup
-      ? new Date(state.lastBackup).toLocaleString('es-ES', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-      : 'Nunca';
+    const last = state.lastBackup ? fmtWhen(state.lastBackup) : 'Nunca';
     const offline = 'serviceWorker' in navigator && navigator.serviceWorker.controller ? 'Disponible sin conexión.' : 'Preparando el modo sin conexión…';
+    const sec = loadSec();
+    const lockTxt = sec ? ({ 0: 'al salir de la app', 60: 'tras 1 minuto fuera', 300: 'tras 5 minutos fuera' }[sec.lockAfter] || 'al salir de la app') : '';
+    const shared = state.shared.map((s) => `<div class="count-row"><span>${esc(s.name)}<br><span class="small muted">Recibido el ${esc(fmtWhen(s.importedAt))}</span></span>
+      <span class="nav-btns"><button class="btn btn-ghost" data-action="shared-use" data-id="${esc(s.id)}">Usar como mío</button><button class="btn btn-ghost" data-action="shared-del" data-id="${esc(s.id)}">Quitar</button></span></div>`).join('');
     return `
       <div class="panel"><h2 class="label">Instalar la app</h2>${installHTML()}</div>
+      <div class="panel">
+        <h2 class="label">Bloqueo con PIN</h2>
+        ${sec ? `<p style="margin:0">Activado. Se bloquea ${lockTxt}.</p>
+          <div class="btn-row"><button class="btn" data-action="pin-setup">Cambiar</button><button class="btn btn-ghost" data-action="pin-off">Quitar el PIN</button></div>`
+              : `<p style="margin:0">Pide un PIN de 4 a 6 cifras para abrir Tau.</p><div class="btn-row"><button class="btn" data-action="pin-setup">Activar PIN</button></div>`}
+        <p class="hint">El PIN impide que otra persona vea tu calendario con el móvil desbloqueado. Si lo olvidas, la única salida es borrar los datos de Tau, así que ten una copia exportada.</p>
+      </div>
       <div class="panel">
         <h2 class="label">Copia de seguridad</h2>
         <div class="row-between"><span>Última copia</span><span class="muted num" id="lastBackup">${esc(last)}</span></div>
         <div class="btn-row">
           <button class="btn btn-primary" data-action="export">Exportar copia</button>
-          <button class="btn" data-action="import">Importar copia</button>
+          <button class="btn" data-action="import">Importar archivo</button>
         </div>
-        <p class="hint">Los datos se guardan solo en este dispositivo y nunca salen de él. Exporta una copia (archivo JSON) para conservarlos o pasarlos a otro móvil. Importar una copia sustituye todos los datos actuales.</p>
-        <p class="warn-hint">La copia no va cifrada: guárdala en un sitio de confianza y no la compartas.</p>
+        <p class="hint">Los datos se guardan solo en este dispositivo. Exporta una copia (archivo JSON) para conservarlos o pasarlos a otro móvil; puedes cifrarla con contraseña. Importar una copia sustituye todos los datos actuales. Tau te recordará hacer una copia cada ${BACKUP_DAYS} días.</p>
+      </div>
+      <div class="panel">
+        <h2 class="label">Compartir turno</h2>
+        <p style="margin:0">Envía tu turno a un compañero o a tu familia para comparar calendarios. Solo incluye las etiquetas, el turno fijo y, si quieres, los cambios de día: nunca notas, horas extra ni coche.</p>
+        <div class="btn-row"><button class="btn" data-action="share-open">Compartir mi turno</button><button class="btn" data-action="import">Añadir turno recibido</button></div>
+        ${shared ? `<h3 class="sub-label">Turnos recibidos</h3>${shared}<p class="hint">Compáralos en la pestaña Mes.</p>` : ''}
       </div>
       <div class="panel">
         <h2 class="label">Aviso legal</h2>
         <div class="legal">
           <p>Tau es una herramienta personal y orientativa, de uso privado. No es una aplicación oficial ni está vinculada a la Policía Nacional, a la Guardia Civil ni a ningún organismo público.</p>
-          <p>No sustituye al cuadrante oficial ni a los cómputos de horas, vacaciones y permisos de tu unidad. Se ofrece tal cual, sin garantía de ningún tipo.</p>
+          <p>No sustituye al cuadrante oficial ni a los cómputos de horas, nocturnidad, festivos, vacaciones y permisos de tu unidad. Se ofrece tal cual, sin garantía de ningún tipo.</p>
           <p>No anotes información operativa ni datos de terceros. Los datos se guardan solo en este dispositivo y la app no se conecta a ningún servidor.</p>
           <p>Tipografía Plus Jakarta Sans, con licencia SIL Open Font License 1.1.</p>
         </div>
@@ -1059,6 +1381,8 @@
     else if (current === 'dias') renderDias();
     else if (current === 'coche') renderCoche();
     else renderAjustes();
+    slideDir = null;
+    if (!$('#focus').hidden) renderFocus();
   }
 
   function show(view, push = true) {
@@ -1083,9 +1407,34 @@
     root.style.setProperty('--tint', rgba(col.from, th.tint));
     root.style.setProperty('--accent', col.accent);
     root.style.setProperty('--on-accent', inkOn(col.accent));
+    root.style.zoom = ap.fontScale === 1 ? '' : String(ap.fontScale);
+    root.classList.toggle('no-tilt', !ap.tilt);
     const meta = $('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', th.meta);
   }
+
+  /* ================= Tarjeta a pantalla completa ================= */
+
+  function renderFocus() {
+    const t = todayIdx();
+    const now = new Date();
+    let next = '';
+    for (let i = t + 1; i <= t + 4; i++) {
+      const tags = tagsFor(i);
+      next += `<div class="focus-day"><span>${esc(cap(fmtShort(i)))}</span>${chips(tags)}<span class="muted">${esc(tags.filter(hasSchedule).map((x) => x.start).join(' · ') || dayName(tags))}</span></div>`;
+    }
+    const note = noteOf(t);
+    $('#focus').innerHTML = `
+      <div class="focus-inner">
+        <div class="focus-clock num">${pad(now.getHours())}:${pad(now.getMinutes())}</div>
+        ${cardHTML(t, { big: true })}
+        ${note ? `<p class="focus-note">${esc(note)}</p>` : ''}
+        <div class="focus-next">${next}</div>
+        <button class="btn" data-action="focus-close">Cerrar</button>
+      </div>`;
+  }
+  function openFocus() { $('#focus').hidden = false; document.documentElement.classList.add('focus-on'); renderFocus(); }
+  function closeFocus() { $('#focus').hidden = true; document.documentElement.classList.remove('focus-on'); }
 
   /* ================= Hoja inferior, confirmación y avisos ================= */
 
@@ -1141,21 +1490,18 @@
       btn.textContent = action.label;
       btn.hidden = false;
       btn.onclick = () => { el.hidden = true; clearTimeout(toastTimer); action.fn(); };
-    } else {
-      btn.hidden = true;
-      btn.onclick = null;
-    }
+    } else { btn.hidden = true; btn.onclick = null; }
     el.hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.hidden = true; }, action ? 6000 : 3200);
   }
 
-  /* ================= Selector de jornadas (día y ciclo) ================= */
+  /* ================= Selector de jornadas ================= */
 
   function choicesHTML(sel) {
     return `<div class="choice-grid">${state.tags.map((tag) => {
       const k = sel.indexOf(tag.id);
-      return `<button class="choice" data-action="pick" data-id="${esc(tag.id)}" aria-pressed="${k >= 0}">
+      return `<button type="button" class="choice" data-action="pick" data-id="${esc(tag.id)}" aria-pressed="${k >= 0}">
         ${chip(tag, 'chip-lg')}
         <div class="info"><div>${esc(tag.name)}</div><div class="num">${esc(!hasSchedule(tag) ? 'Sin horario' : shiftMin(tag) === 1440 ? `${tag.start} · 24 h` : `${tag.start} – ${tag.end}`)}</div></div>
         ${k >= 0 && sel.length > 1 ? `<span class="order">${k + 1}</span>` : ''}
@@ -1168,6 +1514,7 @@
     grid.outerHTML = choicesHTML(sheetCtx.sel);
     const err = $('#pickError');
     if (err) err.textContent = '';
+    if (sheetCtx.type === 'fill') updateFillHint();
   }
   function togglePick(id) {
     const sel = sheetCtx.sel;
@@ -1178,27 +1525,42 @@
     refreshPicks();
   }
 
-  /* ================= Cambios de un día y notas ================= */
+  /* ================= Un día: jornadas, nota, horas extra y cambio ================= */
 
   function openDaySheet(i) {
     const pTags = patternIds(i).map(tagById).filter(Boolean);
     const ov = overrideOf(i);
     const cur = idsFor(i);
+    const hol = holidayOf(i);
+    const ex = extraOf(i), sw = swapOf(i);
     const quick = state.tags.map((tag) => `<button data-action="quick" data-id="${esc(tag.id)}" aria-pressed="${cur.length === 1 && cur[0] === tag.id}">${chip(tag)}${esc(tag.name)}</button>`).join('');
+    const names = swapNames().map((n) => `<option value="${esc(n)}"></option>`).join('');
     openSheet(`
       <h2 class="sheet-title" id="sheetTitle">${esc(fmtLongDate(i))}</h2>
-      <p class="sheet-sub">Turno fijo: ${pTags.length ? esc(dayName(pTags)) : 'sin turno'}${ov !== undefined ? ` · <strong>Cambiado a ${esc(dayName(ov.map(tagById).filter(Boolean)))}</strong>` : ''}</p>
+      <p class="sheet-sub">${hol ? `<b class="hol-txt">${esc(hol)}</b> · ` : ''}Turno fijo: ${pTags.length ? esc(dayName(pTags)) : 'sin turno'}${ov !== undefined ? ` · <strong>Cambiado a ${esc(dayName(ov.map(tagById).filter(Boolean)))}</strong>` : ''}</p>
       <h3 class="label" style="margin:16px 0 0">Sustituir por</h3>
       <div class="quick">${quick}</div>
       ${ov !== undefined ? '<div class="btn-row" style="margin-top:10px"><button class="btn" data-action="day-reset">Volver al turno fijo</button></div>' : ''}
       <hr class="sep">
-      <h3 class="label" style="margin:12px 0 0">Doble jornada y nota</h3>
+      <h3 class="label" style="margin:12px 0 0">Doble jornada</h3>
       <p class="hint" style="margin-top:6px">Elige una jornada, o dos si ese día trabajas dos (por ejemplo, mañana y noche).</p>
       ${choicesHTML(cur.slice())}
       <p class="error" id="pickError" role="alert"></p>
+      <div class="time-row" style="margin-top:4px">
+        <label class="field"><span>Horas extra</span><input class="input num" type="number" id="exH" min="0" max="24" step="1" inputmode="numeric" placeholder="0" value="${ex ? Math.floor(ex / 60) : ''}"></label>
+        <label class="field"><span>Minutos</span><input class="input num" type="number" id="exM" min="0" max="59" step="5" inputmode="numeric" placeholder="0" value="${ex ? ex % 60 : ''}"></label>
+      </div>
+      <div class="time-row">
+        <label class="field"><span>Cambio con compañero</span><input class="input" id="swName" list="swNames" maxlength="30" autocomplete="off" placeholder="Martínez" value="${sw ? esc(sw.name) : ''}"></label>
+        <label class="field"><span>Quién cubre</span><select class="input" id="swDir">
+          <option value="cubro" ${!sw || sw.dir === 'cubro' ? 'selected' : ''}>Le cubro yo</option>
+          <option value="cubre" ${sw && sw.dir === 'cubre' ? 'selected' : ''}>Me cubre él o ella</option>
+        </select></label>
+      </div>
+      <datalist id="swNames">${names}</datalist>
+      ${sw && sw.settled ? '<p class="hint">Este cambio ya está marcado como devuelto.</p>' : ''}
       <label class="field" style="margin-top:6px"><span>Nota (opcional)</span>
-        <textarea class="input" id="dayNote" maxlength="500" placeholder="Cambio con Martínez, curso a las 10:00…">${esc(noteOf(i))}</textarea>
-      </label>
+        <textarea class="input" id="dayNote" maxlength="500" placeholder="Curso a las 10:00…">${esc(noteOf(i))}</textarea></label>
       <p class="warn-hint">No anotes información operativa ni datos de terceros.</p>
       <div class="btn-row">
         <button class="btn btn-primary" data-action="day-save">Guardar</button>
@@ -1206,35 +1568,111 @@
       </div>`, { type: 'day', idx: i, sel: cur.slice() });
   }
 
-  /** Guarda las jornadas y la nota de un día, con opción de deshacer. */
-  function saveDay(i, sel, noteText) {
+  /** Lee el resto de campos de la hoja del día (nota, horas extra y cambio). */
+  function dayExtrasFromForm(i) {
+    const h = Math.max(0, Math.min(24, Math.round(Number($('#exH').value) || 0)));
+    const m = Math.max(0, Math.min(59, Math.round(Number($('#exM').value) || 0)));
+    const name = $('#swName').value.trim().slice(0, 30);
+    const prevSw = swapOf(i);
+    return {
+      note: $('#dayNote').value,
+      extra: Math.min(1440, h * 60 + m),
+      swap: name ? { name, dir: $('#swDir').value === 'cubre' ? 'cubre' : 'cubro', settled: !!(prevSw && prevSw.settled && normName(prevSw.name) === normName(name)) } : null
+    };
+  }
+  const currentExtras = (i) => ({ note: noteOf(i), extra: extraOf(i), swap: swapOf(i) });
+
+  function setKey(obj, k, v) { if (v === undefined || v === null || v === '' || v === 0) delete obj[k]; else obj[k] = v; }
+
+  /** Guarda un día, con opción de deshacer. */
+  function saveDay(i, sel, extras) {
     const k = keyOfIdx(i);
-    const prevOv = overrideOf(i);
-    const prevNote = hasOwn(state.notes, k) ? state.notes[k] : undefined;
+    const prev = { ov: state.overrides[k], note: state.notes[k], extra: state.extras[k], swap: state.swaps[k] };
     const ids = sortIds(sel);
     const nextOv = sameIds(ids, patternIds(i)) || !ids.length ? undefined : ids;
-    const note = (noteText || '').trim().slice(0, 500);
-    const nextNote = note ? note : undefined;
-    const ovSame = (prevOv === undefined && nextOv === undefined) || (prevOv && nextOv && sameIds(prevOv, nextOv));
-    if (ovSame && prevNote === nextNote) { closeSheet(); return; }
-    if (nextOv === undefined) delete state.overrides[k]; else state.overrides[k] = nextOv;
-    if (nextNote === undefined) delete state.notes[k]; else state.notes[k] = nextNote;
-    save();
+    const note = (extras.note || '').trim().slice(0, 500);
+    setKey(state.overrides, k, nextOv);
+    setKey(state.notes, k, note || undefined);
+    setKey(state.extras, k, extras.extra || undefined);
+    setKey(state.swaps, k, extras.swap || undefined);
+    const changed = JSON.stringify(prev) !== JSON.stringify({ ov: state.overrides[k], note: state.notes[k], extra: state.extras[k], swap: state.swaps[k] });
     closeSheet();
-    render();
+    if (!changed) return;
+    save(); render();
     const p = partsOf(i);
-    const what = ovSame ? 'nota guardada' : (nextOv === undefined ? 'vuelve al turno fijo' : dayName(nextOv.map(tagById)));
+    const ovChanged = JSON.stringify(prev.ov) !== JSON.stringify(state.overrides[k]);
+    const what = !ovChanged ? 'guardado' : (nextOv === undefined ? 'vuelve al turno fijo' : dayName(nextOv.map(tagById)));
     toast(`${cap(WD_SHORT[p.wd])} ${p.d}: ${what}`, {
       label: 'Deshacer',
       fn: () => {
-        if (prevOv === undefined) delete state.overrides[k]; else state.overrides[k] = prevOv;
-        if (prevNote === undefined) delete state.notes[k]; else state.notes[k] = prevNote;
+        setKey(state.overrides, k, prev.ov); setKey(state.notes, k, prev.note);
+        setKey(state.extras, k, prev.extra); setKey(state.swaps, k, prev.swap);
         save(); render(); toast('Cambio deshecho');
       }
     });
   }
-  /** Para pruebas y depuración: pone las jornadas de un día sin pasar por la hoja. */
-  function setDay(i, ids) { saveDay(i, ids === null ? patternIds(i).slice() : [].concat(ids), noteOf(i)); }
+  function setDay(i, ids) { saveDay(i, ids === null ? patternIds(i).slice() : [].concat(ids), currentExtras(i)); }
+
+  /* ================= Rellenar varios días ================= */
+
+  function openFillSheet() {
+    const { y, m } = monthView;
+    const a = keyOfIdx(monthStartIdx(y, m)), b = keyOfIdx(monthStartIdx(y, m + 1) - 1);
+    openSheet(`
+      <h2 class="sheet-title" id="sheetTitle">Rellenar varios días</h2>
+      <p class="sheet-sub">Pon la misma jornada en un rango de fechas (por ejemplo, tus vacaciones).</p>
+      <form id="fillForm" novalidate>
+        <div class="time-row">
+          <label class="field"><span>Desde</span><input class="input" type="date" name="from" value="${a}"></label>
+          <label class="field"><span>Hasta</span><input class="input" type="date" name="to" value="${b}"></label>
+        </div>
+        <label class="switch"><span>Solo los días que según el turno fijo son de trabajo</span><input type="checkbox" name="onlyWork"></label>
+        ${choicesHTML([])}
+        <p class="error" id="pickError" role="alert"></p>
+        <p class="hint" id="fillHint"></p>
+        <div class="btn-row">
+          <button type="submit" class="btn btn-primary">Aplicar</button>
+          <button type="button" class="btn" data-action="fill-reset">Volver al turno fijo</button>
+          <button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button>
+        </div>
+      </form>`, { type: 'fill', sel: [] });
+    updateFillHint();
+  }
+  function fillDays() {
+    const f = $('#fillForm');
+    if (!f || !isValidKey(f.from.value) || !isValidKey(f.to.value)) return null;
+    const a = idxOf(f.from.value), b = idxOf(f.to.value);
+    if (b < a || b - a > 365) return null;
+    const out = [];
+    for (let i = a; i <= b; i++) {
+      if (f.onlyWork.checked && !patternIds(i).some((id) => hasSchedule(tagById(id)))) continue;
+      out.push(i);
+    }
+    return out;
+  }
+  function updateFillHint() {
+    const days = fillDays();
+    const h = $('#fillHint');
+    if (!h) return;
+    h.textContent = days === null ? 'Revisa las fechas: «hasta» debe ser igual o posterior a «desde», y como mucho un año.'
+      : `${days.length} ${days.length === 1 ? 'día' : 'días'} en el rango.`;
+  }
+  function applyFill(reset) {
+    const days = fillDays();
+    if (!days) { $('#pickError').textContent = 'Revisa las fechas.'; return; }
+    if (!reset && !sheetCtx.sel.length) { $('#pickError').textContent = 'Elige la jornada que quieres poner.'; return; }
+    const prev = {};
+    for (const i of days) { const k = keyOfIdx(i); prev[k] = state.overrides[k]; }
+    const ids = sortIds(sheetCtx.sel);
+    for (const i of days) {
+      const k = keyOfIdx(i);
+      setKey(state.overrides, k, reset || sameIds(ids, patternIds(i)) ? undefined : ids.slice());
+    }
+    save(); closeSheet(); render();
+    toast(`${days.length} ${days.length === 1 ? 'día cambiado' : 'días cambiados'}`, {
+      label: 'Deshacer', fn: () => { for (const [k, v] of Object.entries(prev)) setKey(state.overrides, k, v); save(); render(); }
+    });
+  }
 
   /* ================= Ciclo ================= */
 
@@ -1256,10 +1694,13 @@
   /* ================= Etiquetas ================= */
 
   function openTagSheet(id) {
-    const tag = id ? tagById(id) : { id: null, name: '', abbr: '', color: TAG_PALETTE[state.tags.length % TAG_PALETTE.length], start: '08:00', end: '15:00' };
+    const tag = id ? tagById(id) : { id: null, name: '', abbr: '', color: TAG_PALETTE[state.tags.length % TAG_PALETTE.length], start: '08:00', end: '15:00', icon: null };
     const sched = id ? hasSchedule(tag) : true;
     const is24 = sched && tag.start === tag.end;
-    const palette = TAG_PALETTE.map((c) => `<button type="button" data-action="tag-color" data-color="${c}" style="background:${c}" aria-label="Color ${c}" aria-pressed="${c === tag.color}"></button>`).join('');
+    const palette = Object.entries(TAG_PALETTES).map(([g, cols]) => `<div class="pal-group"><span>${g}</span><div class="color-pick">${cols.map((c) =>
+      `<button type="button" data-action="tag-color" data-color="${c}" style="background:${c}" aria-label="Color ${c}" aria-pressed="${c === tag.color}"></button>`).join('')}</div></div>`).join('');
+    const icons = `<button type="button" class="icon-opt" data-action="tag-icon" data-icon="" aria-pressed="${!tag.icon}">Letras</button>` +
+      Object.keys(TAG_ICONS).map((k) => `<button type="button" class="icon-opt" data-action="tag-icon" data-icon="${k}" aria-pressed="${tag.icon === k}" aria-label="${ICON_NAMES[k]}" title="${ICON_NAMES[k]}">${iconSVG(k, 'ii')}</button>`).join('');
     openSheet(`
       <h2 class="sheet-title" id="sheetTitle">${id ? 'Editar etiqueta' : 'Nueva etiqueta'}</h2>
       <form id="tagForm" novalidate>
@@ -1267,9 +1708,11 @@
           <label class="field"><span>Nombre</span><input class="input" name="name" maxlength="30" required value="${esc(tag.name)}" placeholder="Guardia" autocomplete="off"></label>
           <label class="field"><span>Abreviatura</span><input class="input" name="abbr" maxlength="3" required value="${esc(tag.abbr)}" placeholder="G" autocomplete="off"></label>
         </div>
-        <div class="field"><span>Color</span>
-          <div class="color-pick">${palette}<input type="color" name="color" value="${tag.color.toLowerCase()}" aria-label="Otro color"></div>
+        <div class="field"><span>Color</span>${palette}
+          <div class="color-pick" style="margin-top:6px"><input type="color" name="color" value="${tag.color.toLowerCase()}" aria-label="Otro color"><span class="small muted">Otro color</span></div>
         </div>
+        <div class="field"><span>Icono (opcional, sustituye a las letras en el calendario)</span><div class="icon-pick">${icons}</div>
+          <input type="hidden" name="icon" value="${esc(tag.icon || '')}"></div>
         <label class="switch"><span>Con horario (cuenta horas de servicio)</span><input type="checkbox" name="sched" ${sched ? 'checked' : ''}></label>
         <label class="switch" id="row24"><span>Jornada especial de 24 h</span><input type="checkbox" name="h24" ${is24 ? 'checked' : ''}></label>
         <div class="time-row" id="timeRow">
@@ -1286,7 +1729,6 @@
       </form>`, { type: 'tag', id });
     updateDurHint();
   }
-
   function updateDurHint() {
     const f = $('#tagForm');
     if (!f) return;
@@ -1304,7 +1746,6 @@
     }
     $('#durHint').textContent = txt;
   }
-
   function saveTag(form) {
     const name = form.name.value.trim();
     const abbr = form.abbr.value.trim();
@@ -1318,17 +1759,15 @@
     const data = {
       name: name.slice(0, 30), abbr: abbr.slice(0, 3),
       color: /^#[0-9a-fA-F]{6}$/.test(form.color.value) ? form.color.value.toUpperCase() : '#8E949B',
-      start: sched ? start : null, end: sched ? end : null
+      start: sched ? start : null, end: sched ? end : null,
+      icon: TAG_ICONS[form.icon.value] ? form.icon.value : null
     };
     const id = sheetCtx && sheetCtx.id;
     if (id) Object.assign(tagById(id), data);
     else state.tags.push(Object.assign({ id: uid() }, data));
-    save();
-    closeSheet();
-    render();
+    save(); closeSheet(); render();
     toast(id ? 'Etiqueta guardada' : 'Etiqueta creada');
   }
-
   async function deleteTag(id) {
     const tag = tagById(id);
     if (!tag) return;
@@ -1339,10 +1778,8 @@
     const used = Object.values(state.overrides).filter((v) => v.includes(id)).length;
     const ok = await confirmDialog({
       title: `¿Borrar «${tag.name}»?`,
-      text: used
-        ? (used === 1 ? 'También se quitará de 1 día cambiado que la usa.'
-                      : `También se quitará de ${used} días cambiados que la usan.`) + ' Si un día se queda sin jornadas, vuelve al turno fijo.'
-        : 'Esta acción no se puede deshacer.',
+      text: used ? (used === 1 ? 'También se quitará de 1 día cambiado que la usa.' : `También se quitará de ${used} días cambiados que la usan.`) + ' Si un día se queda sin jornadas, vuelve al turno fijo.'
+                 : 'Esta acción no se puede deshacer.',
       ok: 'Borrar', danger: true
     });
     if (!ok) return;
@@ -1351,115 +1788,442 @@
       const rest = v.filter((x) => x !== id);
       if (rest.length) state.overrides[k] = rest; else delete state.overrides[k];
     }
-    save();
-    closeSheet();
-    render();
+    save(); closeSheet(); render();
     toast('Etiqueta borrada');
   }
+  function colorizeTags() {
+    const group = colorById(state.appearance.card).group;
+    const pal = TAG_PALETTES[group];
+    const prev = state.tags.map((t) => t.color);
+    state.tags.forEach((t, k) => { t.color = pal[COLORIZE_ORDER[k % COLORIZE_ORDER.length]]; });
+    save(); render();
+    toast(`Etiquetas coloreadas con ${group}`, { label: 'Deshacer', fn: () => { state.tags.forEach((t, k) => { if (prev[k]) t.color = prev[k]; }); save(); render(); } });
+  }
 
-  /* ================= Copia de seguridad ================= */
+  /* ================= Cifrado (copia y PIN) ================= */
+
+  const enc = new TextEncoder(), dec = new TextDecoder();
+  function b64(buf) {
+    const bytes = new Uint8Array(buf);
+    let s = '';
+    for (let k = 0; k < bytes.length; k += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(k, k + 0x8000));
+    return btoa(s);
+  }
+  function unb64(str) { const s = atob(str); const out = new Uint8Array(s.length); for (let k = 0; k < s.length; k++) out[k] = s.charCodeAt(k); return out; }
+  const randomBytes = (n) => crypto.getRandomValues(new Uint8Array(n));
+  const canCrypt = () => !!(window.crypto && crypto.subtle);
+
+  async function pbkdf2Bits(secret, salt, iterations) {
+    const key = await crypto.subtle.importKey('raw', enc.encode(secret), 'PBKDF2', false, ['deriveBits']);
+    return crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, key, 256);
+  }
+  async function aesKey(password, salt, iterations) {
+    const bits = await pbkdf2Bits(password, salt, iterations);
+    return crypto.subtle.importKey('raw', bits, 'AES-GCM', false, ['encrypt', 'decrypt']);
+  }
+  async function encryptPayload(obj, password) {
+    const salt = randomBytes(16), iv = randomBytes(12), iterations = 310000;
+    const key = await aesKey(password, salt, iterations);
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(obj)));
+    return { app: 'Tau', version: APP_VERSION, encrypted: true, exportedAt: obj.exportedAt,
+             kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations, salt: b64(salt) }, cipher: { name: 'AES-GCM', iv: b64(iv) }, data: b64(ct) };
+  }
+  async function decryptPayload(p, password) {
+    const it = Math.min(2000000, Math.max(100000, Number(p.kdf && p.kdf.iterations) || 310000));
+    const key = await aesKey(password, unb64(p.kdf.salt), it);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(p.cipher.iv) }, key, unb64(p.data));
+    return JSON.parse(dec.decode(pt));
+  }
+
+  /* ================= PIN ================= */
+
+  function loadSec() {
+    try {
+      const s = JSON.parse(localStorage.getItem(SEC_KEY));
+      return s && s.hash && s.salt ? s : null;
+    } catch (e) { return null; }
+  }
+  async function pinHash(pin, saltB64, iter) { return b64(await pbkdf2Bits(pin, unb64(saltB64), iter)); }
+  async function checkPin(pin) {
+    const sec = loadSec();
+    if (!sec) return true;
+    return (await pinHash(pin, sec.salt, sec.iter)) === sec.hash;
+  }
+
+  let lock = { on: false, entry: '', fails: 0, until: 0 };
+  let hiddenAt = null;
+  function showLock() {
+    const sec = loadSec();
+    if (!sec) { unlock(); return; }
+    lock.on = true; lock.entry = '';
+    closeSheet(); closeFocus();
+    document.documentElement.classList.add('locked');
+    $('#lock').hidden = false;
+    renderLock();
+  }
+  function unlock() {
+    lock.on = false; lock.entry = ''; lock.fails = 0;
+    $('#lock').hidden = true;
+    document.documentElement.classList.remove('locked');
+  }
+  function renderLock(msg) {
+    const sec = loadSec();
+    const len = sec ? sec.len : 4;
+    const wait = Math.max(0, Math.ceil((lock.until - Date.now()) / 1000));
+    const dots = Array.from({ length: len }, (_, k) => `<i class="${k < lock.entry.length ? 'on' : ''}"></i>`).join('');
+    const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((d) => d === '' ? '<span></span>'
+      : d === 'del' ? '<button class="key" data-action="pin-del" aria-label="Borrar">⌫</button>'
+      : `<button class="key num" data-action="pin-digit" data-d="${d}">${d}</button>`).join('');
+    $('#lock').innerHTML = `<div class="lock-inner">
+      <div class="lock-tau" aria-hidden="true">τ</div>
+      <h2 class="lock-title">Introduce tu PIN</h2>
+      <div class="pin-dots" aria-label="${lock.entry.length} de ${len} cifras">${dots}</div>
+      <p class="lock-msg" role="alert">${wait ? `Demasiados intentos. Espera ${wait} s.` : esc(msg || '')}</p>
+      <div class="keypad">${keys}</div>
+      <button class="btn btn-ghost lock-forgot" data-action="pin-forgot">He olvidado el PIN</button>
+    </div>`;
+  }
+  async function pinDigit(d) {
+    const sec = loadSec();
+    if (!sec || Date.now() < lock.until) { renderLock(); return; }
+    if (lock.entry.length >= sec.len) return;
+    lock.entry += d;
+    renderLock();
+    if (lock.entry.length === sec.len) {
+      const ok = await checkPin(lock.entry);
+      if (ok) { unlock(); render(); return; }
+      lock.fails++;
+      lock.entry = '';
+      if (lock.fails % 5 === 0) {
+        lock.until = Date.now() + 30000;
+        const tick = setInterval(() => { if (!lock.on || Date.now() >= lock.until) clearInterval(tick); if (lock.on) renderLock(); }, 1000);
+      }
+      renderLock('PIN incorrecto');
+      const el = $('.pin-dots');
+      if (el && !reducedMotion()) el.classList.add('shake');
+    }
+  }
+
+  function openPinSheet() {
+    const sec = loadSec();
+    openSheet(`
+      <h2 class="sheet-title" id="sheetTitle">${sec ? 'Cambiar el PIN' : 'Activar PIN'}</h2>
+      <form id="pinForm" novalidate>
+        ${sec ? '<label class="field"><span>PIN actual</span><input class="input num" name="old" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>' : ''}
+        <label class="field"><span>PIN nuevo (4 a 6 cifras)</span><input class="input num" name="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+        <label class="field"><span>Repite el PIN</span><input class="input num" name="pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+        <label class="field"><span>Bloquear</span><select class="input" name="after">
+          <option value="0" ${!sec || sec.lockAfter === 0 ? 'selected' : ''}>Cada vez que salgo de la app</option>
+          <option value="60" ${sec && sec.lockAfter === 60 ? 'selected' : ''}>Tras 1 minuto fuera</option>
+          <option value="300" ${sec && sec.lockAfter === 300 ? 'selected' : ''}>Tras 5 minutos fuera</option>
+        </select></label>
+        <p class="error" id="pinError" role="alert"></p>
+        <div class="btn-row"><button type="submit" class="btn btn-primary">Guardar</button><button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button></div>
+      </form>`, { type: 'pin' });
+  }
+  async function savePin(form) {
+    const err = $('#pinError');
+    if (!canCrypt()) { err.textContent = 'Este navegador no permite el PIN (hace falta abrir la app desde https).'; return; }
+    const sec = loadSec();
+    if (sec && !(await checkPin(form.old.value))) { err.textContent = 'El PIN actual no es correcto.'; return; }
+    const pin = form.pin.value;
+    if (!/^\d{4,6}$/.test(pin)) { err.textContent = 'El PIN debe tener de 4 a 6 cifras.'; return; }
+    if (pin !== form.pin2.value) { err.textContent = 'Los dos PIN no coinciden.'; return; }
+    const salt = b64(randomBytes(16)), iter = 150000;
+    const hash = await pinHash(pin, salt, iter);
+    localStorage.setItem(SEC_KEY, JSON.stringify({ salt, iter, hash, len: pin.length, lockAfter: Number(form.after.value) || 0 }));
+    closeSheet(); render(); toast('PIN guardado');
+  }
+  function openPinOffSheet() {
+    openSheet(`
+      <h2 class="sheet-title" id="sheetTitle">Quitar el PIN</h2>
+      <form id="pinOffForm" novalidate>
+        <label class="field"><span>PIN actual</span><input class="input num" name="old" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+        <p class="error" id="pinError" role="alert"></p>
+        <div class="btn-row"><button type="submit" class="btn btn-danger">Quitar el PIN</button><button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button></div>
+      </form>`, { type: 'pinoff' });
+  }
+
+  /* ================= Copia de seguridad y turnos compartidos ================= */
 
   const fmtWhen = (iso) => new Date(iso).toLocaleString('es-ES', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-  async function exportBackup() {
-    const now = new Date();
-    const snapshot = Object.assign({}, state, { lastBackup: now.toISOString() });
-    const payload = { app: 'Tau', version: APP_VERSION, schema: SCHEMA, exportedAt: now.toISOString(), data: snapshot };
-    const json = JSON.stringify(payload, null, 2);
-    const name = `tau-copia-${todayKey()}.json`;
+  async function deliverFile(obj, name, title) {
+    const json = JSON.stringify(obj, null, 2);
     const blob = new Blob([json], { type: 'application/json' });
-    let done = false;
-    // En móviles se ofrece la hoja de compartir del sistema (guardar en Archivos, Drive…).
     const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     if (coarse && navigator.canShare) {
       try {
         const file = new File([blob], name, { type: 'application/json' });
-        if (navigator.canShare({ files: [file] })) {
-          await navigator.share({ files: [file], title: 'Copia de Tau' });
-          done = true;
-        }
-      } catch (e) {
-        if (e && e.name === 'AbortError') return; // el usuario canceló
-      }
+        if (navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title }); return true; }
+      } catch (e) { if (e && e.name === 'AbortError') return false; }
     }
-    if (!done) {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = name; a.rel = 'noopener';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
-    }
-    state.lastBackup = now.toISOString();
-    save();
-    render();
-    toast('Copia exportada');
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return true;
   }
 
-  async function importBackup(file) {
-    const fail = () => confirmDialog({ title: 'No se puede importar', text: 'El archivo no es una copia de Tau válida.', ok: 'Entendido', alertOnly: true });
+  function openExportSheet() {
+    openSheet(`
+      <h2 class="sheet-title" id="sheetTitle">Exportar copia</h2>
+      <form id="exportForm" novalidate>
+        <label class="switch"><span>Cifrar con contraseña</span><input type="checkbox" name="crypt" ${canCrypt() ? '' : 'disabled'}></label>
+        <div id="cryptFields" hidden>
+          <label class="field"><span>Contraseña (mínimo 8 caracteres)</span><input class="input" name="pass" type="password" autocomplete="new-password"></label>
+          <label class="field"><span>Repite la contraseña</span><input class="input" name="pass2" type="password" autocomplete="new-password"></label>
+          <p class="warn-hint">Si olvidas la contraseña, la copia no se podrá abrir. Nadie puede recuperarla.</p>
+        </div>
+        <p class="hint">Sin cifrar, cualquiera que tenga el archivo puede leer tu calendario y tus notas.</p>
+        <p class="error" id="exportError" role="alert"></p>
+        <div class="btn-row"><button type="submit" class="btn btn-primary">Exportar</button><button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button></div>
+      </form>`, { type: 'export' });
+  }
+  async function exportBackup(form) {
+    const crypt = form.crypt.checked;
+    if (crypt) {
+      if (form.pass.value.length < 8) { $('#exportError').textContent = 'La contraseña debe tener al menos 8 caracteres.'; return; }
+      if (form.pass.value !== form.pass2.value) { $('#exportError').textContent = 'Las contraseñas no coinciden.'; return; }
+    }
+    const now = new Date();
+    const snapshot = Object.assign({}, state, { lastBackup: now.toISOString() });
+    let payload = { app: 'Tau', version: APP_VERSION, schema: SCHEMA, exportedAt: now.toISOString(), data: snapshot };
+    if (crypt) payload = await encryptPayload(payload, form.pass.value);
+    closeSheet();
+    const ok = await deliverFile(payload, `tau-copia-${todayKey()}${crypt ? '-cifrada' : ''}.json`, 'Copia de Tau');
+    if (!ok) return;
+    state.lastBackup = now.toISOString();
+    state.backupSnooze = null;
+    save(); render();
+    toast(crypt ? 'Copia cifrada exportada' : 'Copia exportada');
+  }
+
+  function openShareSheet() {
+    openSheet(`
+      <h2 class="sheet-title" id="sheetTitle">Compartir mi turno</h2>
+      <form id="shareForm" novalidate>
+        <label class="field"><span>Tu nombre (lo verá quien lo reciba)</span><input class="input" name="name" maxlength="24" value="${esc(state.appearance.name)}" placeholder="Álvaro" autocomplete="off"></label>
+        <label class="switch"><span>Incluir los cambios de día (vacaciones, permisos…)</span><input type="checkbox" name="ov" checked></label>
+        <p class="hint">Se comparte un archivo con tus etiquetas y tu turno fijo. No incluye notas, horas extra, cambios con compañeros ni coche.</p>
+        <p class="error" id="shareError" role="alert"></p>
+        <div class="btn-row"><button type="submit" class="btn btn-primary">Compartir</button><button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button></div>
+      </form>`, { type: 'share' });
+  }
+  async function shareTurno(form) {
+    const name = form.name.value.trim().slice(0, 24);
+    if (!name) { $('#shareError').textContent = 'Escribe tu nombre.'; return; }
+    const payload = { app: 'Tau', kind: 'turno', version: APP_VERSION, name, exportedAt: new Date().toISOString(),
+      tags: state.tags.map((t) => ({ id: t.id, name: t.name, abbr: t.abbr, color: t.color, start: t.start, end: t.end, icon: t.icon })),
+      pattern: state.pattern, overrides: form.ov.checked ? state.overrides : {} };
+    closeSheet();
+    const file = `tau-turno-${normName(name).replace(/[^a-z0-9]+/g, '-') || 'turno'}.json`;
+    if (await deliverFile(payload, file, `Turno de ${name}`)) toast('Turno listo para enviar');
+  }
+
+  async function importFile(file) {
+    const fail = (t) => confirmDialog({ title: 'No se puede importar', text: t || 'El archivo no es una copia ni un turno de Tau.', ok: 'Entendido', alertOnly: true });
     let parsed;
     try {
       if (file.size > 5 * 1024 * 1024) throw new Error('size');
       parsed = JSON.parse(await file.text());
     } catch (e) { await fail(); return; }
+    if (isObj(parsed) && parsed.app === 'Tau' && parsed.encrypted) {
+      if (!canCrypt()) { await fail('Este navegador no puede abrir copias cifradas.'); return; }
+      openSheet(`
+        <h2 class="sheet-title" id="sheetTitle">Copia cifrada</h2>
+        <form id="decryptForm" novalidate>
+          <label class="field"><span>Contraseña de la copia</span><input class="input" name="pass" type="password" autocomplete="current-password"></label>
+          <p class="error" id="decryptError" role="alert"></p>
+          <div class="btn-row"><button type="submit" class="btn btn-primary">Abrir</button><button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button></div>
+        </form>`, { type: 'decrypt', parsed });
+      return;
+    }
+    if (isObj(parsed) && parsed.app === 'Tau' && parsed.kind === 'turno') { await importShared(parsed); return; }
+    await importBackupData(parsed);
+  }
+  async function importShared(p) {
+    const sp = normShared(Object.assign({}, p, { id: 's-' + uid(), importedAt: new Date().toISOString() }));
+    if (!sp) { await confirmDialog({ title: 'No se puede importar', text: 'El turno recibido no es válido.', ok: 'Entendido', alertOnly: true }); return; }
+    const existing = state.shared.find((s) => normName(s.name) === normName(sp.name));
+    const ok = await confirmDialog({
+      title: existing ? `¿Actualizar el turno de ${sp.name}?` : `¿Añadir el turno de ${sp.name}?`,
+      text: `Ciclo de ${sp.pattern.cycle.length} días y ${Object.keys(sp.overrides).length} días cambiados. Podrás compararlo con el tuyo en la pestaña Mes. Tus datos no cambian.`,
+      ok: existing ? 'Actualizar' : 'Añadir'
+    });
+    if (!ok) return;
+    if (existing) { sp.id = existing.id; state.shared[state.shared.indexOf(existing)] = sp; }
+    else { if (state.shared.length >= 6) state.shared.shift(); state.shared.push(sp); }
+    state.appearance.compare = sp.id;
+    save(); show('mes'); toast(`Turno de ${sp.name} añadido`);
+  }
+  async function importBackupData(parsed) {
     const raw = parsed && parsed.app === 'Tau' && parsed.data ? parsed.data : parsed;
     const data = normalize(raw);
-    if (!data) { await fail(); return; }
+    if (!data) { await confirmDialog({ title: 'No se puede importar', text: 'El archivo no es una copia de Tau válida.', ok: 'Entendido', alertOnly: true }); return; }
     const when = parsed.exportedAt && !isNaN(Date.parse(parsed.exportedAt)) ? fmtWhen(parsed.exportedAt) : 'fecha desconocida';
     const nOv = Object.keys(data.overrides).length, nNotes = Object.keys(data.notes).length;
     const ok = await confirmDialog({
       title: '¿Sustituir los datos actuales?',
-      text: `La copia (${when}) contiene ${data.tags.length} etiquetas, un ciclo de ${data.pattern.cycle.length} días, ${nOv} ${nOv === 1 ? 'día cambiado' : 'días cambiados'} y ${nNotes} ${nNotes === 1 ? 'nota' : 'notas'}.\n\nAl importarla se sustituirán todos los datos actuales de este dispositivo. Esta acción no se puede deshacer.`,
+      text: `La copia (${when}) contiene ${data.tags.length} etiquetas, un ciclo de ${data.pattern.cycle.length} días, ${nOv} ${nOv === 1 ? 'día cambiado' : 'días cambiados'} y ${nNotes} ${nNotes === 1 ? 'nota' : 'notas'}.\n\nAl importarla se sustituirán todos los datos actuales de este dispositivo (el PIN se mantiene). Esta acción no se puede deshacer.`,
       ok: 'Importar', danger: true
     });
     if (!ok) return;
     if (!data.lastBackup && parsed.exportedAt && !isNaN(Date.parse(parsed.exportedAt))) data.lastBackup = parsed.exportedAt;
+    data.appearance.onboarded = true;
     state = data;
-    save();
-    render();
+    save(); render();
     toast('Copia importada');
+  }
+
+  /* ================= Imprimir el mes ================= */
+
+  function printMonth() {
+    const { y, m } = monthView;
+    const first = monthStartIdx(y, m), next = monthStartIdx(y, m + 1);
+    const st = monthStats(y, m);
+    let cells = WD_INIT.map((d) => `<th>${d}</th>`).join('');
+    let row = '', rows = '';
+    for (let k = 0; k < partsOf(first).wd; k++) row += '<td class="pe"></td>';
+    for (let i = first; i < next; i++) {
+      const tags = tagsFor(i), hol = holidayOf(i), note = noteOf(i), ex = extraOf(i);
+      row += `<td${hol ? ' class="ph"' : ''}><div class="pd">${partsOf(i).d}${hol ? ` <span>${esc(hol)}</span>` : ''}</div>
+        ${tags.map((t) => `<div class="pt"><b style="background:${t.color};color:${inkOn(t.color)}">${esc(t.abbr)}</b> ${esc(t.name)}${hasSchedule(t) ? `<br><small>${t.start}–${t.end}</small>` : ''}</div>`).join('')}
+        ${ex ? `<div class="px">+${esc(fmtDur(ex))} extra</div>` : ''}${note ? `<div class="pn">${esc(note.length > 70 ? note.slice(0, 68) + '…' : note)}</div>` : ''}</td>`;
+      if (partsOf(i).wd === 6) { rows += `<tr>${row}</tr>`; row = ''; }
+    }
+    if (row) rows += `<tr>${row}${'<td class="pe"></td>'.repeat(7 - (partsOf(next - 1).wd + 1))}</tr>`;
+    const legend = state.tags.map((t) => `<span><b style="background:${t.color};color:${inkOn(t.color)}">${esc(t.abbr)}</b> ${esc(t.name)} · ${esc(scheduleText(t))}</span>`).join('');
+    $('#printArea').innerHTML = `
+      <div class="p-head"><div><div class="p-k">Tau · cuadrante personal</div><h1>${cap(MONTHS[m])} ${y}</h1></div><div class="p-n">${esc(state.appearance.name)}</div></div>
+      <table class="p-cal"><thead><tr>${cells}</tr></thead><tbody>${rows}</tbody></table>
+      <div class="p-stats">Previstas: <b>${esc(fmtDur(st.total))}</b> · Horas extra: <b>${esc(fmtDur(st.extra))}</b> · Noches: <b>${st.nights}</b> · Horas nocturnas: <b>${esc(fmtDur(st.nightMin))}</b> · Festivos trabajados: <b>${st.holWorked}</b> · Sábados y domingos: <b>${st.sat} · ${st.sun}</b></div>
+      <div class="p-legend">${legend}</div>
+      <div class="p-foot">Documento personal y orientativo generado con Tau. No es un cuadrante oficial.</div>`;
+    document.title = `Tau ${cap(MONTHS[m])} ${y}`;
+    setTimeout(() => { window.print(); document.title = 'Tau'; }, 50);
+  }
+
+  /* ================= Bienvenida ================= */
+
+  let welcome = { step: 0, card: null };
+  function maybeWelcome() {
+    if (state.appearance.onboarded) return;
+    welcome = { step: 0, card: state.appearance.card };
+    $('#welcome').hidden = false;
+    renderWelcome();
+  }
+  function renderWelcome() {
+    const s = welcome.step;
+    const dots = [0, 1, 2].map((k) => `<i class="${k === s ? 'on' : ''}"></i>`).join('');
+    let body = '';
+    if (s === 0) {
+      body = `<div class="wel-tau" aria-hidden="true">τ</div>
+        <h2>Bienvenido a Tau</h2>
+        <p>Tu calendario de turnos, privado: todo se guarda solo en este móvil, sin cuentas ni servidores.</p>
+        <label class="field"><span>¿Qué nombre ponemos en tu tarjeta?</span><input class="input" id="welName" maxlength="28" placeholder="Á. García" autocomplete="off" value="${esc(state.appearance.name)}"></label>`;
+    } else if (s === 1) {
+      body = `<h2>Tu turno fijo</h2>
+        <p>Es la secuencia que se repite (por ejemplo, dos mañanas, dos tardes, dos noches y cuatro libres). Podrás cambiarla en Ajustes → Turno.</p>
+        <button class="opt" data-action="wel-example" aria-pressed="${state.pattern.cycle.length > 0}"><b>Usar M M T T N N L L L L</b><span>Ciclo de 10 días. Podrás ajustar horarios y etiquetas.</span></button>
+        <label class="field"><span>Primer día del ciclo</span><input class="input" type="date" id="welStart" value="${esc(state.pattern.start)}"></label>
+        <p class="hint">Si tu turno es otro, pulsa Siguiente y configúralo después.</p>`;
+    } else {
+      body = `<h2>Elige tu tarjeta</h2>
+        <div class="wel-preview">${cardHTML(todayIdx(), { card: welcome.card })}</div>
+        <div class="wel-colors">${CARD_COLORS.map((c) => `<button data-action="wel-card" data-id="${c.id}" aria-pressed="${welcome.card === c.id}" aria-label="${esc(c.name)}" style="background:linear-gradient(135deg,${c.from},${c.to})"></button>`).join('')}</div>
+        <p class="hint">Puedes activar un PIN y cambiar el tema en Ajustes.</p>`;
+    }
+    $('#welcomeBody').innerHTML = `${body}
+      <div class="wel-foot"><div class="wel-dots">${dots}</div>
+        <div class="nav-btns">${s > 0 ? '<button class="btn btn-ghost" data-action="wel-back">Atrás</button>' : '<button class="btn btn-ghost" data-action="wel-finish">Saltar</button>'}
+        ${s < 2 ? '<button class="btn btn-primary" data-action="wel-next">Siguiente</button>' : '<button class="btn btn-primary" data-action="wel-finish">Empezar</button>'}</div></div>`;
+  }
+  function welcomeCollect() {
+    const n = $('#welName'); if (n) state.appearance.name = n.value.slice(0, 28);
+    const st = $('#welStart'); if (st && isValidKey(st.value)) state.pattern.start = st.value;
+  }
+
+  /* ================= Relieve de la tarjeta ================= */
+
+  let tiltAsked = false, tiltRAF = null, tiltVals = null;
+  function setTilt(x, y) {
+    // x, y entre -1 y 1
+    tiltVals = [x, y];
+    if (tiltRAF) return;
+    tiltRAF = requestAnimationFrame(() => {
+      tiltRAF = null;
+      const [tx, ty] = tiltVals;
+      const r = document.documentElement.style;
+      r.setProperty('--gx', `${(50 + tx * 40).toFixed(1)}%`);
+      r.setProperty('--gy', `${(40 + ty * 40).toFixed(1)}%`);
+      r.setProperty('--ry', `${(tx * 5).toFixed(2)}deg`);
+      r.setProperty('--rx', `${(-ty * 5).toFixed(2)}deg`);
+    });
+  }
+  function onOrientation(e) {
+    if (!state.appearance.tilt || reducedMotion() || e.gamma === null) return;
+    const x = Math.max(-1, Math.min(1, (e.gamma || 0) / 30));
+    const y = Math.max(-1, Math.min(1, ((e.beta || 45) - 45) / 30));
+    setTilt(x, y);
+  }
+  function askTiltPermission() {
+    if (tiltAsked || !state.appearance.tilt) return;
+    tiltAsked = true;
+    const D = window.DeviceOrientationEvent;
+    if (D && typeof D.requestPermission === 'function') D.requestPermission().catch(() => {});
   }
 
   /* ================= Eventos ================= */
 
   document.addEventListener('click', async (e) => {
+    askTiltPermission();
     const el = e.target.closest('[data-action]');
     if (!el) return;
     const a = el.dataset.action;
     const idx = el.dataset.idx !== undefined ? Number(el.dataset.idx) : null;
     const id = el.dataset.id;
+    if (lock.on && !a.startsWith('pin-')) return;
     switch (a) {
       case 'nav': closeSheet(); show(el.dataset.view); break;
       case 'goto-turno': ajustesTab = 'turno'; show('ajustes'); break;
       case 'ajustes-tab': ajustesTab = id; render(); break;
-      case 'day': openDaySheet(idx); break;
+      case 'day': closeFocus(); openDaySheet(idx); break;
       case 'quick':
-        if (sheetCtx && sheetCtx.type === 'day') saveDay(sheetCtx.idx, [id], noteOf(sheetCtx.idx));
+        if (sheetCtx && sheetCtx.type === 'day') saveDay(sheetCtx.idx, [id], dayExtrasFromForm(sheetCtx.idx));
         break;
       case 'pick': if (sheetCtx && sheetCtx.sel) togglePick(id); break;
       case 'day-save':
         if (sheetCtx && sheetCtx.type === 'day') {
           if (!sheetCtx.sel.length && patternIds(sheetCtx.idx).length) { $('#pickError').textContent = 'Elige al menos una jornada.'; break; }
-          saveDay(sheetCtx.idx, sheetCtx.sel, $('#dayNote').value);
+          saveDay(sheetCtx.idx, sheetCtx.sel, dayExtrasFromForm(sheetCtx.idx));
         }
         break;
       case 'day-reset':
-        if (sheetCtx && sheetCtx.type === 'day') saveDay(sheetCtx.idx, patternIds(sheetCtx.idx).slice(), $('#dayNote').value);
+        if (sheetCtx && sheetCtx.type === 'day') saveDay(sheetCtx.idx, patternIds(sheetCtx.idx).slice(), dayExtrasFromForm(sheetCtx.idx));
         break;
       case 'close-sheet': closeSheet(); break;
+      case 'focus-open': openFocus(); break;
+      case 'focus-close': closeFocus(); break;
 
       case 'hoy-range': state.appearance.hoyRange = id === 'month' ? 'month' : 'week'; save(); render(); break;
+      case 'backup-snooze': state.backupSnooze = new Date().toISOString(); save(); render(); break;
 
-      case 'month-prev': monthView = monthView.m === 0 ? { y: monthView.y - 1, m: 11 } : { y: monthView.y, m: monthView.m - 1 }; render(); break;
-      case 'month-next': monthView = monthView.m === 11 ? { y: monthView.y + 1, m: 0 } : { y: monthView.y, m: monthView.m + 1 }; render(); break;
+      case 'month-prev': monthView = monthView.m === 0 ? { y: monthView.y - 1, m: 11 } : { y: monthView.y, m: monthView.m - 1 }; slideDir = 'r'; render(); break;
+      case 'month-next': monthView = monthView.m === 11 ? { y: monthView.y + 1, m: 0 } : { y: monthView.y, m: monthView.m + 1 }; slideDir = 'l'; render(); break;
       case 'month-today': { const p = partsOf(todayIdx()); monthView = { y: p.y, m: p.m }; render(); break; }
       case 'goto-year': yearView = Number(el.dataset.y); show('ano'); break;
       case 'goto-month': monthView = { y: Number(el.dataset.y), m: Number(el.dataset.m) }; show('mes'); break;
-      case 'year-prev': yearView--; render(); break;
-      case 'year-next': yearView++; render(); break;
+      case 'year-prev': yearView--; slideDir = 'r'; render(); break;
+      case 'year-next': yearView++; slideDir = 'l'; render(); break;
       case 'year-today': yearView = partsOf(todayIdx()).y; render(); break;
+      case 'compare': state.appearance.compare = id || null; save(); render(); break;
+      case 'fill-open': openFillSheet(); break;
+      case 'fill-reset': if (sheetCtx && sheetCtx.type === 'fill') applyFill(true); break;
+      case 'print-month': printMonth(); break;
 
-      /* Días especiales */
+      /* Días */
       case 'dias-prev': diasYear--; render(); break;
       case 'dias-next': diasYear++; render(); break;
       case 'cat-plus': case 'cat-minus': {
@@ -1486,15 +2250,31 @@
         const cat = catById(id);
         if (!cat || state.tags.some((t) => normName(t.name) === normName(cat.name))) break;
         const abbr = cat.name.split(/\s+/).filter((w) => w.length > 2).map((w) => w[0].toUpperCase()).join('').slice(0, 3) || cat.name.slice(0, 2).toUpperCase();
-        state.tags.push({ id: uid(), name: cat.name.slice(0, 30), abbr, color: TAG_PALETTE[state.tags.length % TAG_PALETTE.length], start: null, end: null });
+        state.tags.push({ id: uid(), name: cat.name.slice(0, 30), abbr, color: TAG_PALETTE[(state.tags.length * 7) % TAG_PALETTE.length], start: null, end: null, icon: null });
         save(); render(); toast(`Etiqueta «${cat.name}» creada`);
+        break;
+      }
+      case 'hol-new': openHolSheet(); break;
+      case 'hol-del': {
+        const prev = state.holidays.custom.slice();
+        state.holidays.custom = state.holidays.custom.filter((c) => c.id !== id);
+        save(); render();
+        toast('Festivo quitado', { label: 'Deshacer', fn: () => { state.holidays.custom = prev; save(); render(); } });
+        break;
+      }
+      case 'swap-settle': {
+        const k = el.dataset.key;
+        if (!state.swaps[k]) break;
+        state.swaps[k].settled = true;
+        save(); render();
+        toast('Cambio marcado como devuelto', { label: 'Deshacer', fn: () => { if (state.swaps[k]) state.swaps[k].settled = false; save(); render(); } });
         break;
       }
 
       /* Coche */
       case 'car-setup': openCarSetup(); break;
-      case 'car-add-person': { const names = carFormNames(); if (names.length < 8) names.push(''); openCarSetup(names); break; }
-      case 'car-del-person': { const names = carFormNames(); names.splice(Number(el.dataset.pos), 1); while (names.length < 2) names.push(''); openCarSetup(names); break; }
+      case 'car-add-person': { const d = carFormDraft(); const names = carFormNames(); if (names.length < 8) names.push(''); openCarSetup(names, d); break; }
+      case 'car-del-person': { const d = carFormDraft(); const names = carFormNames(); names.splice(Number(el.dataset.pos), 1); while (names.length < 2) names.push(''); openCarSetup(names, d); break; }
       case 'car-reset': {
         const ok = await confirmDialog({ title: '¿Borrar el grupo del coche?', text: 'Se borran las personas, la cadencia y las marcas de viajes. El calendario no cambia.', ok: 'Borrar', danger: true });
         if (ok) { state.car = defaultCar(); save(); closeSheet(); render(); toast('Grupo borrado'); }
@@ -1537,12 +2317,14 @@
         toast('Ciclo vaciado', { label: 'Deshacer', fn: () => { state.pattern.cycle = prev.map((x) => x.filter((y) => tagById(y))).filter((x) => x.length); save(); render(); } });
         break;
       }
-      case 'cycle-example': {
+      case 'cycle-example': case 'wel-example': {
         const want = ['m', 'm', 't', 't', 'n', 'n', 'l', 'l', 'l', 'l'];
         const byAbbr = (ab) => state.tags.find((t) => t.abbr.toUpperCase() === ab);
         const cyc = want.map((w) => (tagById(w) || byAbbr(w.toUpperCase()) || {}).id).filter(Boolean);
         if (cyc.length !== want.length) { toast('Faltan las etiquetas M, T, N o L para el ejemplo.'); break; }
-        state.pattern.cycle = cyc.map((x) => [x]); save(); render();
+        if (a === 'wel-example') welcomeCollect();
+        state.pattern.cycle = cyc.map((x) => [x]); save();
+        if (a === 'wel-example') renderWelcome(); else render();
         break;
       }
 
@@ -1556,37 +2338,102 @@
         f.querySelectorAll('[data-action="tag-color"]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
         break;
       }
+      case 'tag-icon': {
+        const f = $('#tagForm');
+        f.icon.value = el.dataset.icon;
+        f.querySelectorAll('[data-action="tag-icon"]').forEach((b) => b.setAttribute('aria-pressed', String(b === el)));
+        break;
+      }
+      case 'colorize': colorizeTags(); break;
 
       /* Apariencia y datos */
       case 'set-card': state.appearance.card = id; save(); render(); break;
       case 'set-theme': state.appearance.theme = THEMES.some((t) => t.id === id) ? id : 'dark'; save(); render(); break;
+      case 'font-scale': state.appearance.fontScale = [1, 1.12, 1.25].includes(Number(id)) ? Number(id) : 1; save(); render(); break;
       case 'install':
         if (installPrompt) {
           installPrompt.prompt();
           try { await installPrompt.userChoice; } catch (err) { /* sin respuesta */ }
-          installPrompt = null;
-          render();
+          installPrompt = null; render();
         }
         break;
-      case 'export': exportBackup(); break;
+      case 'export': openExportSheet(); break;
       case 'import': $('#importFile').value = ''; $('#importFile').click(); break;
+      case 'share-open': openShareSheet(); break;
+      case 'shared-del': {
+        const sp = sharedById(id);
+        if (!sp) break;
+        const ok = await confirmDialog({ title: `¿Quitar el turno de ${sp.name}?`, text: 'Solo se quita de este dispositivo.', ok: 'Quitar', danger: true });
+        if (!ok) break;
+        state.shared = state.shared.filter((s) => s.id !== id);
+        if (state.appearance.compare === id) state.appearance.compare = null;
+        save(); render(); toast('Turno quitado');
+        break;
+      }
+      case 'shared-use': {
+        const sp = sharedById(id);
+        if (!sp) break;
+        const ok = await confirmDialog({ title: `¿Usar el turno de ${sp.name} como tuyo?`, text: 'Se sustituyen tus etiquetas, tu turno fijo y tus cambios de día por los suyos. Tus notas, horas extra, días especiales y coche se mantienen. Esta acción no se puede deshacer.', ok: 'Usar', danger: true });
+        if (!ok) break;
+        state.tags = JSON.parse(JSON.stringify(sp.tags));
+        state.pattern = JSON.parse(JSON.stringify(sp.pattern));
+        state.overrides = JSON.parse(JSON.stringify(sp.overrides));
+        save(); show('hoy'); toast('Turno aplicado');
+        break;
+      }
+      case 'pin-setup': openPinSheet(); break;
+      case 'pin-off': openPinOffSheet(); break;
+      case 'pin-digit': pinDigit(el.dataset.d); break;
+      case 'pin-del': lock.entry = lock.entry.slice(0, -1); renderLock(); break;
+      case 'pin-forgot': {
+        const ok = await confirmDialog({ title: '¿Borrar Tau para quitar el PIN?', text: 'Sin el PIN no se puede entrar. La única salida es borrar todos los datos de Tau de este dispositivo; después podrás importar tu última copia. Esta acción no se puede deshacer.', ok: 'Borrar todo', danger: true });
+        if (ok) { localStorage.removeItem(SEC_KEY); state = defaultState(); save(); unlock(); show('hoy'); maybeWelcome(); toast('Datos borrados'); }
+        break;
+      }
       case 'wipe': {
         const ok = await confirmDialog({
           title: '¿Borrar todos los datos?',
-          text: 'Se borrarán las etiquetas, el turno fijo, los cambios de día, las notas, los días especiales, el coche y la apariencia de este dispositivo. Si no tienes una copia exportada, no podrás recuperarlos.',
+          text: 'Se borrarán las etiquetas, el turno fijo, los cambios de día, las notas, las horas extra, los días especiales, los festivos propios, el coche, los turnos recibidos, la apariencia y el PIN de este dispositivo. Si no tienes una copia exportada, no podrás recuperarlos.',
           ok: 'Borrar todo', danger: true
         });
-        if (ok) { state = defaultState(); save(); render(); toast('Datos borrados'); }
+        if (ok) { localStorage.removeItem(SEC_KEY); state = defaultState(); save(); render(); toast('Datos borrados'); maybeWelcome(); }
         break;
       }
+
+      /* Bienvenida */
+      case 'wel-next': welcomeCollect(); save(); welcome.step = Math.min(2, welcome.step + 1); renderWelcome(); break;
+      case 'wel-back': welcomeCollect(); welcome.step = Math.max(0, welcome.step - 1); renderWelcome(); break;
+      case 'wel-card': welcome.card = id; renderWelcome(); break;
+      case 'wel-finish':
+        welcomeCollect();
+        if (welcome.card) state.appearance.card = welcome.card;
+        state.appearance.onboarded = true;
+        save(); $('#welcome').hidden = true; show('hoy');
+        break;
     }
   });
 
-  document.addEventListener('submit', (e) => {
-    const id = e.target.id;
-    if (id === 'tagForm') { e.preventDefault(); saveTag(e.target); }
-    else if (id === 'catForm') { e.preventDefault(); saveCat(e.target); }
-    else if (id === 'carForm') { e.preventDefault(); saveCar(e.target); }
+  document.addEventListener('submit', async (e) => {
+    const f = e.target;
+    const handlers = { tagForm: saveTag, catForm: saveCat, carForm: saveCar, holForm: saveHol, pinForm: savePin, exportForm: exportBackup, shareForm: shareTurno };
+    if (handlers[f.id]) { e.preventDefault(); handlers[f.id](f); return; }
+    if (f.id === 'fillForm') { e.preventDefault(); applyFill(false); return; }
+    if (f.id === 'pinOffForm') {
+      e.preventDefault();
+      if (!(await checkPin(f.old.value))) { $('#pinError').textContent = 'El PIN no es correcto.'; return; }
+      localStorage.removeItem(SEC_KEY); closeSheet(); render(); toast('PIN quitado');
+      return;
+    }
+    if (f.id === 'decryptForm') {
+      e.preventDefault();
+      const parsed = sheetCtx && sheetCtx.parsed;
+      if (!parsed) return;
+      let data;
+      try { data = await decryptPayload(parsed, f.pass.value); }
+      catch (err) { $('#decryptError').textContent = 'La contraseña no es correcta o el archivo está dañado.'; return; }
+      closeSheet();
+      await importBackupData(data);
+    }
   });
 
   document.addEventListener('input', (e) => {
@@ -1598,7 +2445,8 @@
     } else if (t.closest && t.closest('#tagForm')) {
       if (t.name === 'color') document.querySelectorAll('#tagForm [data-action="tag-color"]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.color.toLowerCase() === t.value.toLowerCase())));
       updateDurHint();
-    }
+    } else if (t.closest && t.closest('#fillForm')) updateFillHint();
+    else if (t.closest && t.closest('#carForm')) updateCarHint();
   });
 
   document.addEventListener('change', (e) => {
@@ -1606,20 +2454,55 @@
     if (t.id === 'patternStart') {
       if (isValidKey(t.value)) { state.pattern.start = t.value; save(); render(); }
       else t.value = state.pattern.start;
-    } else if (t.id === 'specialLink') {
-      state.special.link = t.checked; save(); render();
-    } else if (t.id === 'importFile' && t.files && t.files[0]) {
-      importBackup(t.files[0]);
-    } else if (t.closest && t.closest('#tagForm')) {
-      updateDurHint();
-    }
+    } else if (t.id === 'specialLink') { state.special.link = t.checked; save(); render(); }
+    else if (t.dataset && t.dataset.hol) { state.holidays[t.dataset.hol] = t.checked; save(); render(); }
+    else if (t.id === 'tiltToggle') {
+      state.appearance.tilt = t.checked; save();
+      if (t.checked) { tiltAsked = false; askTiltPermission(); } else setTilt(0, 0);
+      applyTheme();
+    } else if (t.id === 'hoyFullToggle') { state.appearance.hoyFull = t.checked; save(); }
+    else if (t.id === 'importFile' && t.files && t.files[0]) importFile(t.files[0]);
+    else if (t.closest && t.closest('#tagForm')) updateDurHint();
+    else if (t.closest && t.closest('#fillForm')) updateFillHint();
+    else if (t.closest && t.closest('#carForm')) updateCarHint();
+    else if (t.closest && t.closest('#exportForm') && t.name === 'crypt') $('#cryptFields').hidden = !t.checked;
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !$('#sheet').hidden && $('#modal').hidden) closeSheet();
+    if (lock.on) {
+      if (/^\d$/.test(e.key)) pinDigit(e.key);
+      else if (e.key === 'Backspace') { lock.entry = lock.entry.slice(0, -1); renderLock(); }
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (!$('#focus').hidden) closeFocus();
+      else if (!$('#sheet').hidden && $('#modal').hidden) closeSheet();
+    }
   });
 
-  // Evita el zoom por doble toque en iOS (que ignora parte de las reglas del viewport).
+  /* Gestos: deslizar a los lados en Mes, Año y Días. */
+  let touch = null;
+  $('#main').addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || !['mes', 'ano', 'dias'].includes(current)) { touch = null; return; }
+    touch = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+  }, { passive: true });
+  $('#main').addEventListener('touchend', (e) => {
+    if (!touch || !$('#sheet').hidden) { touch = null; return; }
+    const dx = e.changedTouches[0].clientX - touch.x, dy = e.changedTouches[0].clientY - touch.y;
+    const fast = Date.now() - touch.t < 600;
+    touch = null;
+    if (!fast || Math.abs(dx) < 60 || Math.abs(dy) > Math.abs(dx) * 0.6) return;
+    const nextDir = dx < 0;
+    if (current === 'mes') {
+      monthView = nextDir ? (monthView.m === 11 ? { y: monthView.y + 1, m: 0 } : { y: monthView.y, m: monthView.m + 1 })
+                          : (monthView.m === 0 ? { y: monthView.y - 1, m: 11 } : { y: monthView.y, m: monthView.m - 1 });
+    } else if (current === 'ano') yearView += nextDir ? 1 : -1;
+    else diasYear += nextDir ? 1 : -1;
+    slideDir = nextDir ? 'l' : 'r';
+    render();
+  }, { passive: true });
+
+  /* Sin zoom por doble toque (iOS ignora parte de las reglas del viewport). */
   let lastTouch = 0;
   document.addEventListener('touchend', (e) => {
     const now = Date.now();
@@ -1628,37 +2511,51 @@
   }, { passive: false });
   document.addEventListener('gesturestart', (e) => e.preventDefault());
 
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    installPrompt = e;
-    if (current === 'ajustes') render();
+  /* Relieve: inclinación del móvil o, en el ordenador, el ratón sobre la tarjeta. */
+  window.addEventListener('deviceorientation', onOrientation);
+  document.addEventListener('pointermove', (e) => {
+    if (e.pointerType !== 'mouse' || !state.appearance.tilt || reducedMotion()) return;
+    const card = e.target.closest && e.target.closest('.tcard');
+    if (!card) return;
+    const r = card.getBoundingClientRect();
+    setTilt(((e.clientX - r.left) / r.width) * 2 - 1, ((e.clientY - r.top) / r.height) * 2 - 1);
   });
-  window.addEventListener('appinstalled', () => { installPrompt = null; if (current === 'ajustes') render(); toast('Tau instalada'); });
 
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; if (current === 'ajustes') render(); });
+  window.addEventListener('appinstalled', () => { installPrompt = null; if (current === 'ajustes') render(); toast('Tau instalada'); });
   window.addEventListener('hashchange', () => show(location.hash.slice(1), false));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#modal').hidden && $('#sheet').hidden) render(); });
-  // Cambio de día y horas trabajadas: se refresca cada minuto si no hay nada abierto.
-  setInterval(() => { if (!document.hidden && $('#sheet').hidden && $('#modal').hidden && (current === 'hoy' || current === 'mes')) render(); }, 60000);
-  // Si otra pestaña cambia los datos.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    const sec = loadSec();
+    if (sec && !lock.on && hiddenAt !== null && Date.now() - hiddenAt >= (sec.lockAfter || 0) * 1000) { showLock(); return; }
+    if ($('#modal').hidden && $('#sheet').hidden) render();
+  });
+  setInterval(() => {
+    if (document.hidden || lock.on) return;
+    if (!$('#focus').hidden) { renderFocus(); return; }
+    if ($('#sheet').hidden && $('#modal').hidden && (current === 'hoy' || current === 'mes')) render();
+  }, 60000);
   window.addEventListener('storage', (e) => { if (e.key === STORE_KEY) { state = load(); render(); } });
+  window.addEventListener('afterprint', () => { $('#printArea').innerHTML = ''; });
 
   /* ================= Arranque ================= */
 
-  save(); // guarda ya el formato 1.2 si venía de una versión anterior
+  save(); // guarda ya el formato 1.3 si venía de una versión anterior
   show(location.hash.slice(1) || 'hoy', false);
+  if (loadSec()) showLock(); else document.documentElement.classList.remove('locked');
+  maybeWelcome();
+  if (state.appearance.onboarded && state.appearance.hoyFull && current === 'hoy' && !lock.on) openFocus();
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
-    });
+    window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); });
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (current === 'ajustes') render(); });
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
-  // Acceso para depuración y pruebas desde la consola.
   window.Tau = {
     get state() { return state; },
-    tagsFor, idsFor, patternIds, minutesInRange, monthMinutes, yearMinutes, shiftMin, nextDayOff, isOffDay, isWorkDay,
-    idxOf, keyOfIdx, todayIdx, setDay, saveDay, normalize, carSim, catUsage, CARD_COLORS, THEMES, render, show, save
+    tagsFor, idsFor, patternIds, minutesInRange, stats, monthStats, yearStats, shiftMin, nextDayOff, isOffDay, isWorkDay,
+    idxOf, keyOfIdx, todayIdx, setDay, saveDay, normalize, carSim, catUsage, holidayOf, holidaysOfYear, easter, swapBalances,
+    encryptPayload, decryptPayload, checkPin, loadSec, showLock, render, show, save, CARD_COLORS, THEMES, TAG_PALETTE
   };
 })();
