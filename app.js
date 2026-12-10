@@ -1,9 +1,9 @@
-/* Tau 1.3 — calendario laboral por turnos.
+/* Tau 1.4 — calendario laboral por turnos.
    Todo se guarda en este dispositivo (localStorage); nada sale de él. */
 'use strict';
 (function () {
 
-  const APP_VERSION = '1.3';
+  const APP_VERSION = '1.4';
   const STORE_KEY = 'tau.v1';
   const SEC_KEY = 'tau.sec';
   const SCHEMA = 4;
@@ -175,9 +175,9 @@
     return {
       link: true,
       cats: [
-        { id: 'c-vac', name: 'Vacaciones', total: 22 },
-        { id: 'c-ap',  name: 'Asuntos particulares', total: 6 },
-        { id: 'c-pn',  name: 'Permiso de Navidad', total: 2 }
+        { id: 'c-vac', name: 'Vacaciones', total: 22, rule: normRule(), adjust: {} },
+        { id: 'c-ap',  name: 'Asuntos particulares', total: 6, rule: normRule(), adjust: {} },
+        { id: 'c-pn',  name: 'Permiso de Navidad', total: 2, rule: normRule(), adjust: {} }
       ],
       used: {}
     };
@@ -185,7 +185,7 @@
   function defaultCar() { return { people: [], start: null, mode: 'day', block: 2, events: {}, settled: {} }; }
   function defaultHolidays() { return { national: true, thursday: true, easterMonday: false, custom: [] }; }
   function defaultAppearance() {
-    return { theme: 'dark', card: DEFAULT_CARD, name: '', hoyRange: 'week', fontScale: 1, tilt: true, hoyFull: false, onboarded: false, compare: null };
+    return { theme: 'dark', card: DEFAULT_CARD, name: '', hoyRange: 'week', fontScale: 1, tilt: true, texture: 'none', hoyFull: false, onboarded: false, compare: null };
   }
   function defaultState() {
     return {
@@ -283,7 +283,13 @@
       const cats = [], cids = new Set();
       for (const c of raw.special.cats) {
         if (!isObj(c) || typeof c.id !== 'string' || !c.id || cids.has(c.id)) continue;
-        cats.push({ id: c.id.slice(0, 40), name: cleanText(c.name, 40) || 'Sin nombre', total: Math.max(0, Math.min(366, Math.round(Number(c.total) || 0))) });
+        const adjust = {};
+        if (isObj(c.adjust)) for (const [y, n] of Object.entries(c.adjust)) {
+          const v = Math.round(Number(n) * 2) / 2;
+          if (/^\d{4}$/.test(y) && v && Math.abs(v) <= 366) adjust[y] = v;
+        }
+        cats.push({ id: c.id.slice(0, 40), name: cleanText(c.name, 40) || 'Sin nombre', total: Math.max(0, Math.min(366, Math.round(Number(c.total) || 0))),
+                    rule: normRule(c.rule), adjust });
         cids.add(c.id);
         if (cats.length >= 30) break;
       }
@@ -329,14 +335,36 @@
       hoyRange: a.hoyRange === 'month' ? 'month' : 'week',
       fontScale: [1, 1.12, 1.25].includes(a.fontScale) ? a.fontScale : 1,
       tilt: a.tilt !== false,
+      texture: ['none', 'topo', 'relief', 'guilloche', 'sonar', 'stars'].includes(a.texture) ? a.texture : 'none',
       hoyFull: a.hoyFull === true,
       // Quien ya usaba la app no ve la bienvenida.
       onboarded: a.onboarded === true || pattern.cycle.length > 0 || Object.keys(overrides).length > 0,
-      compare: typeof a.compare === 'string' && shared.some((s) => s.id === a.compare) ? a.compare : null
+      compare: typeof a.compare === 'string' && shared.some((s) => s.id === a.compare) ? a.compare : null,
+      colorUndo: normColorUndo(a.colorUndo, tags)
     };
     const okDate = (v) => typeof v === 'string' && !isNaN(Date.parse(v)) ? v : null;
     return { schema: SCHEMA, tags, pattern, overrides, notes, extras, swaps, holidays, special, car, shared, appearance,
              lastBackup: okDate(raw.lastBackup), backupSnooze: okDate(raw.backupSnooze) };
+  }
+  function normColorUndo(u, tags) {
+    if (!isObj(u) || !isObj(u.colors)) return null;
+    const colors = {};
+    for (const t of tags) if (/^#[0-9a-fA-F]{6}$/.test(u.colors[t.id])) colors[t.id] = u.colors[t.id].toUpperCase();
+    return Object.keys(colors).length ? { group: typeof u.group === 'string' ? u.group.slice(0, 20) : '', colors } : null;
+  }
+  /** Regla de gasto de una categoría de días especiales.
+      natural: cada día marcado cuenta 1.
+      work: solo gastan los días de trabajo del turno fijo; cada uno cuesta perDay, y el primero
+      y el último de cada periodo pueden contar doble. */
+  function normRule(r) {
+    r = isObj(r) ? r : {};
+    const per = Number(r.perDay);
+    return {
+      mode: r.mode === 'work' ? 'work' : 'natural',
+      perDay: [0.5, 1, 1.5, 2, 3].includes(per) ? per : 1,
+      firstX2: r.firstX2 === true,
+      lastX2: r.lastX2 === true
+    };
   }
   function normShared(sp) {
     if (!isObj(sp) || !Array.isArray(sp.tags)) return null;
@@ -508,17 +536,84 @@
     const n = normName(cat.name);
     return state.tags.find((t) => normName(t.name) === n) || null;
   }
+  /** ¿Es día de trabajo según el turno fijo? (sin turno fijo, todos lo son) */
+  function isPatternWork(i) {
+    if (!state.pattern.cycle.length) return true;
+    return patternIds(i).some((id) => hasSchedule(tagById(id)));
+  }
+  /** Coste de un periodo (lista de días de trabajo seguidos) según la regla. */
+  function periodCosts(run, rule) {
+    return run.map((i, k) => {
+      let mult = 1;
+      if (k === 0 && rule.firstX2) mult++;
+      if (k === run.length - 1 && rule.lastX2) mult++;
+      return rule.perDay * mult;
+    });
+  }
+  /** Días gastados de una categoría asociada a una etiqueta, en el año y.
+      Un periodo es una serie de días de trabajo marcados con la etiqueta; los días libres
+      del turno fijo que hay en medio no lo cortan (irse dos turnos seguidos es un solo periodo).
+      Lo corta un día de trabajo que no está marcado. */
+  function linkedCost(cat, tag, y) {
+    const a = monthStartIdx(y, 0), b = monthStartIdx(y + 1, 0), t = todayIdx();
+    const rule = cat.rule;
+    let past = 0, future = 0, days = 0, periods = 0;
+    if (rule.mode === 'natural') {
+      for (let i = a; i < b; i++) if (idsFor(i).includes(tag.id)) { days++; if (i <= t) past++; else future++; }
+      return { past, future, days, periods: null };
+    }
+    let run = [];
+    const flush = () => {
+      if (!run.length) return;
+      const costs = periodCosts(run, rule);
+      let inYear = false;
+      run.forEach((i, k) => {
+        if (i < a || i >= b) return;
+        inYear = true; days++;
+        if (i <= t) past += costs[k]; else future += costs[k];
+      });
+      if (inYear) periods++;
+      run = [];
+    };
+    // Se mira un margen antes y después del año para no partir periodos que cruzan de año.
+    for (let i = a - 60; i < b + 60; i++) {
+      const work = isPatternWork(i);
+      if (!work) continue;
+      if (idsFor(i).includes(tag.id)) run.push(i); else flush();
+    }
+    flush();
+    return { past, future, days, periods };
+  }
   function catUsage(cat, y) {
     const tag = linkedTag(cat);
+    const adjust = (cat.adjust && cat.adjust[y]) || 0;
     if (tag) {
-      const a = monthStartIdx(y, 0), b = monthStartIdx(y + 1, 0), t = todayIdx();
-      let past = 0, future = 0;
-      for (let i = a; i < b; i++) if (idsFor(i).includes(tag.id)) { if (i <= t) past++; else future++; }
-      return { linked: tag, used: past + future, past, future, left: cat.total - past - future };
+      const c = linkedCost(cat, tag, y);
+      const used = c.past + c.future + adjust;
+      return { linked: tag, used, past: c.past, future: c.future, days: c.days, periods: c.periods, adjust, left: cat.total - used };
     }
     const used = (state.special.used[cat.id] && state.special.used[cat.id][y]) || 0;
-    return { linked: null, used, past: used, future: 0, left: cat.total - used };
+    return { linked: null, used, past: used, future: 0, days: used, periods: null, adjust: 0, left: cat.total - used };
   }
+  /** Ejemplo con el turno fijo: cuánto cuesta irse 1 turno y 2 turnos seguidos. */
+  function rulePreview(rule) {
+    if (!state.pattern.cycle.length) return null;
+    const t = todayIdx();
+    let s = null;
+    for (let i = t; i < t + 400; i++) if (isPatternWork(i) && !isPatternWork(i - 1)) { s = i; break; }
+    if (s === null) return null;
+    const runs = [];
+    let i = s;
+    for (let r = 0; r < 2; r++) {
+      const run = [];
+      while (isPatternWork(i) && run.length < 60) { run.push(i); i++; }
+      runs.push(run);
+      while (!isPatternWork(i) && i < s + 400) i++;
+    }
+    const cost = (list) => rule.mode === 'natural' ? null : periodCosts(list, rule).reduce((x, y) => x + y, 0);
+    return { n1: runs[0].length, c1: cost(runs[0]), n2: runs[0].length + runs[1].length, c2: cost(runs[0].concat(runs[1])) };
+  }
+  const fmtDays = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1).replace('.', ','));
 
   /* ================= Cambios con compañeros ================= */
 
@@ -599,6 +694,81 @@
       <text x="272" y="92" text-anchor="middle" dominant-baseline="central" font-family="Georgia, 'Noto Serif', 'Times New Roman', serif" font-weight="700" font-size="178" fill="${accent}" opacity="0.88">τ</text>
     </svg>`;
   }
+  /* ---------- Texturas de la tarjeta (dibujadas aquí, sin imágenes externas) ---------- */
+  const TEXTURES = [
+    { id: 'none', name: 'Sin textura' },
+    { id: 'topo', name: 'Curvas de nivel' },
+    { id: 'relief', name: 'Relieve' },
+    { id: 'guilloche', name: 'Guilloché' },
+    { id: 'sonar', name: 'Sonar' },
+    { id: 'stars', name: 'Constelaciones' }
+  ];
+  const texCache = {};
+  let texUid = 0;
+  function seeded(seed) { let s = seed; return () => { s = (s * 16807) % 2147483647; return s / 2147483647; }; }
+  function topoRings(cx, cy, levels, step, amp, ph) {
+    let out = '';
+    for (let l = 1; l <= levels; l++) {
+      let d = '';
+      for (let k = 0; k <= 72; k++) {
+        const th = (k / 72) * Math.PI * 2;
+        const r = l * step + amp * Math.sin(3 * th + ph + l * 0.3) + amp * 0.6 * Math.sin(5 * th - ph) + amp * 0.4 * Math.cos(2 * th + l * 0.5);
+        d += (k ? 'L' : 'M') + (cx + r * Math.cos(th) * 1.35).toFixed(1) + ' ' + (cy + r * Math.sin(th)).toFixed(1);
+      }
+      const major = l % 4 === 0;
+      out += `<path d="${d}Z" stroke-opacity="${major ? 0.26 : 0.12}" stroke-width="${major ? 1.3 : 0.8}"/>`;
+    }
+    return out;
+  }
+  /** Contenido SVG (350 × 200) de una textura. Los ids de los filtros son únicos por tarjeta. */
+  function textureBody(id) {
+    if (id === 'relief') {
+      const f = 'tx' + (++texUid);
+      return `<filter id="${f}" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency="0.012" numOctaves="5" seed="3"/>
+        <feDiffuseLighting surfaceScale="6" lighting-color="#fff"><feDistantLight azimuth="235" elevation="38"/></feDiffuseLighting>
+        <feColorMatrix type="matrix" values="0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  1.1 0 0 0 -0.55"/></filter>
+        <rect width="350" height="200" filter="url(#${f})" opacity="0.5"/>`;
+    }
+    if (texCache[id]) return texCache[id];
+    let s = '';
+    if (id === 'topo') s = `<g fill="none" stroke="#fff">${topoRings(250, 70, 14, 13, 6, 0.4)}${topoRings(40, 200, 9, 14, 5, 2)}</g>`;
+    else if (id === 'guilloche') {
+      s = '<g fill="none" stroke="#fff" stroke-opacity="0.11" stroke-width="0.6">';
+      for (let j = 0; j < 22; j++) {
+        let d = '';
+        for (let k = 0; k <= 180; k++) {
+          const th = (k / 180) * Math.PI * 2, r = 46 + j * 2.2 + 10 * Math.sin(12 * th + j * 0.35);
+          d += (k ? 'L' : 'M') + (260 + r * Math.cos(th)).toFixed(1) + ' ' + (95 + r * Math.sin(th)).toFixed(1);
+        }
+        s += `<path d="${d}Z"/>`;
+      }
+      for (let j = 0; j < 10; j++) {
+        let d = '';
+        for (let x = 0; x <= 350; x += 4) d += (x ? 'L' : 'M') + x + ' ' + (178 + j * 2 + 5 * Math.sin(x / 9 + j * 0.5)).toFixed(1);
+        s += `<path d="${d}"/>`;
+      }
+      s += '</g>';
+    } else if (id === 'sonar') {
+      s = '<g fill="none" stroke="#fff">';
+      for (let r = 14; r < 480; r += 14) s += `<circle cx="330" cy="20" r="${r}" stroke-opacity="${r % 56 === 0 ? 0.22 : 0.09}"/>`;
+      s += '<path d="M330 20 L60 200" stroke-opacity="0.18"/></g>';
+    } else if (id === 'stars') {
+      const rnd = seeded(11);
+      for (let k = 0; k < 70; k++) {
+        const x = rnd() * 350, y = rnd() * 200;
+        s += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${(rnd() * 1.1 + 0.3).toFixed(2)}" fill="#fff" fill-opacity="${(rnd() * 0.5 + 0.2).toFixed(2)}"/>`;
+      }
+      const c = [[210, 40], [235, 62], [262, 55], [290, 80], [300, 118], [270, 130]];
+      s += `<polyline points="${c.map((q) => q.join(',')).join(' ')}" fill="none" stroke="#fff" stroke-opacity="0.25" stroke-width="0.7"/>` +
+        c.map((q) => `<circle cx="${q[0]}" cy="${q[1]}" r="1.8" fill="#fff" fill-opacity="0.7"/>`).join('');
+    }
+    return (texCache[id] = s);
+  }
+  function textureSVG(id, cls = 'tcard-tex') {
+    if (!id || id === 'none') return '';
+    return `<svg class="${cls}" viewBox="0 0 350 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${textureBody(id)}</svg>`;
+  }
+
   function cardHTML(i, opts = {}) {
     const ap = state.appearance;
     const col = colorById(opts.card || ap.card);
@@ -611,6 +781,7 @@
     const attrs = opts.button ? ` data-action="day" data-idx="${i}" aria-label="${esc(top)}: ${esc(name)}. Cambiar este día"` : '';
     const hol = holidayOf(i);
     return `<${el} class="tcard${tags.length > 1 ? ' two' : ''}${opts.big ? ' big' : ''}" style="--from:${col.from};--to:${col.to}"${attrs}>
+      ${textureSVG(opts.texture !== undefined ? opts.texture : ap.texture)}
       ${tauSVG(col.accent)}
       <div class="tcard-top">${esc(top)}${hol ? ` · ${esc(hol)}` : ''}</div>
       <div class="tcard-name">${esc(name)}</div>
@@ -871,7 +1042,7 @@
     let months = '';
     for (let m = 0; m < 12; m++) months += miniMonthHTML(y, m);
     // Resumen anual
-    const cats = state.special.cats.map((c) => { const u = catUsage(c, y); return `<div class="count-row"><span>${esc(c.name)}</span><b class="num">${u.used} de ${c.total}</b></div>`; }).join('');
+    const cats = state.special.cats.map((c) => { const u = catUsage(c, y); return `<div class="count-row"><span>${esc(c.name)}</span><b class="num">${fmtDays(u.used)} de ${c.total}</b></div>`; }).join('');
     let carRows = '';
     if (carReady()) {
       const sim = carSim(Math.min(next - 1, todayIdx()));
@@ -918,23 +1089,37 @@
       const u = catUsage(cat, y);
       const pct = cat.total ? Math.min(100, (u.used / cat.total) * 100) : (u.used ? 100 : 0);
       const wantsLink = sp.link && !u.linked;
+      const r = cat.rule;
+      const ruleTxt = r.mode === 'work'
+        ? `Gasta ${fmtDays(r.perDay)} por día de trabajo${r.firstX2 || r.lastX2 ? ` · ${[r.firstX2 && 'el primero', r.lastX2 && 'el último'].filter(Boolean).join(' y ')} de cada periodo ×2` : ''}`
+        : 'Cada día marcado cuenta 1';
       const foot = u.linked
-        ? `<span class="linked">${chip(u.linked)} Se descuenta del calendario</span>`
+        ? `<span class="linked">${chip(u.linked)} ${esc(ruleTxt)}</span>
+           <span class="stepper" title="Ajuste a mano">
+             <span class="small muted">Ajuste</span>
+             <button class="btn" data-action="cat-minus" data-id="${esc(cat.id)}" aria-label="Restar medio día al ajuste">−</button>
+             <span class="num">${u.adjust > 0 ? '+' : ''}${fmtDays(u.adjust)}</span>
+             <button class="btn" data-action="cat-plus" data-id="${esc(cat.id)}" aria-label="Sumar medio día al ajuste">+</button>
+           </span>`
         : `<span class="stepper">
              <button class="btn" data-action="cat-minus" data-id="${esc(cat.id)}" aria-label="Quitar un día usado">−</button>
              <span class="num">${u.used}</span>
              <button class="btn" data-action="cat-plus" data-id="${esc(cat.id)}" aria-label="Añadir un día usado">+</button>
            </span>
            ${wantsLink ? `<button class="btn btn-ghost" data-action="cat-make-tag" data-id="${esc(cat.id)}">Crear etiqueta «${esc(cat.name)}»</button>` : ''}`;
-      const meta = u.linked
-        ? `<span class="num">${u.used}</span> marcados en el calendario (<span class="num">${u.past}</span> disfrutados, <span class="num">${u.future}</span> previstos)`
-        : `<span class="num">${u.used}</span> usados (contados a mano)`;
+      let meta;
+      if (!u.linked) meta = `<span class="num">${u.used}</span> usados (contados a mano)`;
+      else if (r.mode === 'work') {
+        meta = `<span class="num">${u.days}</span> ${u.days === 1 ? 'día de trabajo marcado' : 'días de trabajo marcados'} en <span class="num">${u.periods}</span> ${u.periods === 1 ? 'periodo' : 'periodos'} · gastas <span class="num">${fmtDays(u.used)}</span> (<span class="num">${fmtDays(u.past)}</span> disfrutados, <span class="num">${fmtDays(u.future)}</span> previstos${u.adjust ? `, ajuste ${u.adjust > 0 ? '+' : ''}${fmtDays(u.adjust)}` : ''})`;
+      } else {
+        meta = `<span class="num">${fmtDays(u.used)}</span> gastados (<span class="num">${u.past}</span> disfrutados, <span class="num">${u.future}</span> previstos${u.adjust ? `, ajuste ${u.adjust > 0 ? '+' : ''}${fmtDays(u.adjust)}` : ''})`;
+      }
       return `<div class="panel">
         <div class="cat-head">
           <button class="cat-name" data-action="cat-edit" data-id="${esc(cat.id)}">${esc(cat.name)}</button>
-          <div class="cat-left num${u.left < 0 ? ' over' : ''}">${u.left}<small> de ${cat.total}</small></div>
+          <div class="cat-left num${u.left < 0 ? ' over' : ''}">${fmtDays(u.left)}<small> de ${cat.total}</small></div>
         </div>
-        <div class="cat-meta">${meta}${u.left < 0 ? ` · <b style="color:var(--danger)">te pasas en ${-u.left}</b>` : ''}</div>
+        <div class="cat-meta">${meta}${u.left < 0 ? ` · <b style="color:var(--danger)">te pasas en ${fmtDays(-u.left)}</b>` : ''}</div>
         <div class="bar" aria-hidden="true"><span style="width:${pct.toFixed(1)}%"></span></div>
         <div class="cat-foot">${foot}</div>
       </div>`;
@@ -987,7 +1172,9 @@
   }
 
   function openCatSheet(id) {
-    const cat = id ? catById(id) : { id: null, name: '', total: 0 };
+    const cat = id ? catById(id) : { id: null, name: '', total: 0, rule: normRule() };
+    const r = cat.rule;
+    const per = [0.5, 1, 1.5, 2, 3].map((v) => `<option value="${v}" ${r.perDay === v ? 'selected' : ''}>${fmtDays(v)}</option>`).join('');
     openSheet(`
       <h2 class="sheet-title" id="sheetTitle">${id ? 'Editar categoría' : 'Nueva categoría'}</h2>
       <form id="catForm" novalidate>
@@ -995,6 +1182,19 @@
           <input class="input" name="name" maxlength="40" required value="${esc(cat.name)}" placeholder="Asuntos particulares" autocomplete="off"></label>
         <label class="field"><span>Días al año</span>
           <input class="input num" name="total" type="number" inputmode="numeric" min="0" max="366" step="1" value="${cat.total}"></label>
+        <h3 class="sub-label">Cuánto se gasta</h3>
+        <label class="field" style="margin-top:4px"><span>Forma de contar</span>
+          <select class="input" name="mode">
+            <option value="natural" ${r.mode === 'natural' ? 'selected' : ''}>Cada día marcado cuenta 1</option>
+            <option value="work" ${r.mode === 'work' ? 'selected' : ''}>Según los días de trabajo de mi turno</option>
+          </select></label>
+        <div id="ruleWork" ${r.mode === 'work' ? '' : 'hidden'}>
+          <label class="field"><span>Días que gasta cada día de trabajo</span><select class="input" name="perDay">${per}</select></label>
+          <label class="switch"><span>El primer día de cada periodo cuenta doble</span><input type="checkbox" name="firstX2" ${r.firstX2 ? 'checked' : ''}></label>
+          <label class="switch"><span>El último día de cada periodo cuenta doble</span><input type="checkbox" name="lastX2" ${r.lastX2 ? 'checked' : ''}></label>
+          <p class="hint">Solo gastan los días que según tu turno fijo son de trabajo; los libres no cuentan aunque los marques. Un periodo son los días de trabajo seguidos que te vas: si te vas dos turnos y en medio solo hay libres, es un solo periodo.</p>
+        </div>
+        <div class="rule-preview" id="rulePreview"></div>
         <p class="error" id="catError" role="alert"></p>
         <div class="btn-row">
           <button type="submit" class="btn btn-primary">Guardar</button>
@@ -1002,6 +1202,24 @@
           ${id ? '<button type="button" class="btn btn-danger" data-action="cat-delete" style="margin-left:auto">Borrar</button>' : ''}
         </div>
       </form>`, { type: 'cat', id });
+    updateRulePreview();
+  }
+  function ruleFromForm(f) {
+    return normRule({ mode: f.mode.value, perDay: Number(f.perDay.value), firstX2: f.firstX2.checked, lastX2: f.lastX2.checked });
+  }
+  function updateRulePreview() {
+    const f = $('#catForm');
+    if (!f) return;
+    const rule = ruleFromForm(f);
+    $('#ruleWork').hidden = rule.mode !== 'work';
+    const box = $('#rulePreview');
+    if (rule.mode !== 'work') { box.innerHTML = ''; return; }
+    const p = rulePreview(rule);
+    box.innerHTML = p
+      ? `<b>Con tu turno fijo</b>
+         <div class="count-row"><span>Irte 1 turno (${p.n1} ${p.n1 === 1 ? 'día' : 'días'} de trabajo)</span><b class="num">gasta ${fmtDays(p.c1)}</b></div>
+         <div class="count-row"><span>Irte 2 turnos seguidos (${p.n2} días de trabajo)</span><b class="num">gasta ${fmtDays(p.c2)}</b></div>`
+      : '<span class="muted small">Configura tu turno fijo para ver un ejemplo.</span>';
   }
   function saveCat(form) {
     const name = form.name.value.trim().slice(0, 40);
@@ -1009,8 +1227,9 @@
     if (!name) { $('#catError').textContent = 'Escribe un nombre.'; return; }
     if (!Number.isFinite(total) || total < 0 || total > 366) { $('#catError').textContent = 'Indica un número de días entre 0 y 366.'; return; }
     const id = sheetCtx && sheetCtx.id;
-    if (id) Object.assign(catById(id), { name, total });
-    else state.special.cats.push({ id: 'c-' + uid(), name, total });
+    const rule = ruleFromForm(form);
+    if (id) Object.assign(catById(id), { name, total, rule });
+    else state.special.cats.push({ id: 'c-' + uid(), name, total, rule, adjust: {} });
     save(); closeSheet(); render();
     toast(id ? 'Categoría guardada' : 'Categoría creada');
   }
@@ -1294,9 +1513,20 @@
       </div>
       <div class="panel"><h2 class="label">Color de la tarjeta</h2>${swatches}</div>
       <div class="panel">
+        <h2 class="label">Textura de la tarjeta</h2>
+        <div class="tex-grid">${TEXTURES.map((x) => {
+          const col = colorById(ap.card);
+          return `<button class="tex-opt" data-action="set-texture" data-id="${x.id}" aria-pressed="${ap.texture === x.id}">
+            <span class="tex-thumb" style="background:linear-gradient(135deg,${col.from},${col.to})">${textureSVG(x.id, 'tex-svg')}</span>
+            <span>${esc(x.name)}</span></button>`;
+        }).join('')}</div>
+      </div>
+      <div class="panel">
         <h2 class="label">Etiquetas a juego</h2>
         <p style="margin:0">Colorea todas tus etiquetas con la colección <b>${esc(group)}</b>, la de tu tarjeta.</p>
-        <div class="btn-row"><button class="btn" data-action="colorize">Colorear con ${esc(group)}</button></div>
+        <div class="btn-row"><button class="btn" data-action="colorize">Colorear con ${esc(group)}</button>
+          ${ap.colorUndo ? '<button class="btn" data-action="colorize-undo">Deshacer</button>' : ''}</div>
+        ${ap.colorUndo ? '<p class="hint">«Deshacer» devuelve a tus etiquetas los colores que tenían antes de colorearlas.</p>' : ''}
       </div>`;
   }
 
@@ -1322,6 +1552,11 @@
       <span class="nav-btns"><button class="btn btn-ghost" data-action="shared-use" data-id="${esc(s.id)}">Usar como mío</button><button class="btn btn-ghost" data-action="shared-del" data-id="${esc(s.id)}">Quitar</button></span></div>`).join('');
     return `
       <div class="panel"><h2 class="label">Instalar la app</h2>${installHTML()}</div>
+      <div class="panel">
+        <h2 class="label">Versión</h2>
+        <div class="row-between"><span>Tau ${APP_VERSION}</span><button class="btn" data-action="update-check">Buscar actualizaciones</button></div>
+        <p class="hint">Cuando se publica una versión nueva, Tau te avisa con una ventana para actualizar sin reinstalar. Tus datos no se tocan.</p>
+      </div>
       <div class="panel">
         <h2 class="label">Bloqueo con PIN</h2>
         ${sec ? `<p style="margin:0">Activado. Se bloquea ${lockTxt}.</p>
@@ -1791,13 +2026,27 @@
     save(); closeSheet(); render();
     toast('Etiqueta borrada');
   }
+  /** Colorea las etiquetas con la colección de la tarjeta. Los colores anteriores se guardan
+      para poder deshacerlo con el botón, aunque se cierre la app. */
   function colorizeTags() {
     const group = colorById(state.appearance.card).group;
     const pal = TAG_PALETTES[group];
-    const prev = state.tags.map((t) => t.color);
+    const prev = {};
+    for (const t of state.tags) prev[t.id] = t.color;
+    // Si ya había un deshacer pendiente, se conservan los colores originales.
+    state.appearance.colorUndo = state.appearance.colorUndo || { group, colors: prev };
+    state.appearance.colorUndo.group = group;
     state.tags.forEach((t, k) => { t.color = pal[COLORIZE_ORDER[k % COLORIZE_ORDER.length]]; });
     save(); render();
-    toast(`Etiquetas coloreadas con ${group}`, { label: 'Deshacer', fn: () => { state.tags.forEach((t, k) => { if (prev[k]) t.color = prev[k]; }); save(); render(); } });
+    toast(`Etiquetas coloreadas con ${group}`, { label: 'Deshacer', fn: undoColorize });
+  }
+  function undoColorize() {
+    const u = state.appearance.colorUndo;
+    if (!u) return;
+    for (const t of state.tags) if (u.colors[t.id]) t.color = u.colors[t.id];
+    state.appearance.colorUndo = null;
+    save(); render();
+    toast('Colores anteriores recuperados');
   }
 
   /* ================= Cifrado (copia y PIN) ================= */
@@ -2227,6 +2476,15 @@
       case 'dias-prev': diasYear--; render(); break;
       case 'dias-next': diasYear++; render(); break;
       case 'cat-plus': case 'cat-minus': {
+        const cat = catById(id);
+        if (cat && linkedTag(cat)) {
+          // Categoría asociada: el botón cambia el ajuste a mano, de medio en medio día.
+          cat.adjust = cat.adjust || {};
+          const v = Math.max(-366, Math.min(366, (cat.adjust[diasYear] || 0) + (a === 'cat-plus' ? 0.5 : -0.5)));
+          if (v) cat.adjust[diasYear] = v; else delete cat.adjust[diasYear];
+          save(); render();
+          break;
+        }
         const u = state.special.used;
         u[id] = u[id] || {};
         const cur = u[id][diasYear] || 0;
@@ -2345,9 +2603,14 @@
         break;
       }
       case 'colorize': colorizeTags(); break;
+      case 'colorize-undo': undoColorize(); break;
 
       /* Apariencia y datos */
       case 'set-card': state.appearance.card = id; save(); render(); break;
+      case 'update-now': applyUpdate(); break;
+      case 'update-later': updateDismissed = true; $('#update').hidden = true; break;
+      case 'update-check': checkUpdates(); break;
+      case 'set-texture': if (TEXTURES.some((x) => x.id === id)) { state.appearance.texture = id; save(); render(); } break;
       case 'set-theme': state.appearance.theme = THEMES.some((t) => t.id === id) ? id : 'dark'; save(); render(); break;
       case 'font-scale': state.appearance.fontScale = [1, 1.12, 1.25].includes(Number(id)) ? Number(id) : 1; save(); render(); break;
       case 'install':
@@ -2447,6 +2710,7 @@
       updateDurHint();
     } else if (t.closest && t.closest('#fillForm')) updateFillHint();
     else if (t.closest && t.closest('#carForm')) updateCarHint();
+    else if (t.closest && t.closest('#catForm')) updateRulePreview();
   });
 
   document.addEventListener('change', (e) => {
@@ -2465,6 +2729,7 @@
     else if (t.closest && t.closest('#tagForm')) updateDurHint();
     else if (t.closest && t.closest('#fillForm')) updateFillHint();
     else if (t.closest && t.closest('#carForm')) updateCarHint();
+    else if (t.closest && t.closest('#catForm')) updateRulePreview();
     else if (t.closest && t.closest('#exportForm') && t.name === 'crypt') $('#cryptFields').hidden = !t.checked;
   });
 
@@ -2538,6 +2803,68 @@
   window.addEventListener('storage', (e) => { if (e.key === STORE_KEY) { state = load(); render(); } });
   window.addEventListener('afterprint', () => { $('#printArea').innerHTML = ''; });
 
+  /* ================= Actualizaciones ================= */
+
+  let swReg = null, updating = false, updateDismissed = false;
+  /** Pregunta al service worker en espera qué versión trae. */
+  function workerVersion(w) {
+    return new Promise((resolve) => {
+      try {
+        const ch = new MessageChannel();
+        const timer = setTimeout(() => resolve(''), 1500);
+        ch.port1.onmessage = (e) => { clearTimeout(timer); resolve(((e.data && e.data.version) || '').replace(/^tau-/, '').replace(/\.0$/, '')); };
+        w.postMessage({ type: 'GET_VERSION' }, [ch.port2]);
+      } catch (e) { resolve(''); }
+    });
+  }
+  function watchForUpdate(reg) {
+    // Solo hay actualización si ya había una versión funcionando (no en la primera instalación).
+    if (reg.waiting && navigator.serviceWorker.controller) showUpdate(reg.waiting);
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      if (!w) return;
+      w.addEventListener('statechange', () => {
+        if (w.state === 'installed' && navigator.serviceWorker.controller) showUpdate(w);
+      });
+    });
+  }
+  async function showUpdate(w, force) {
+    if (updateDismissed && !force) return;
+    const v = await workerVersion(w);
+    const box = $('#update');
+    box.innerHTML = `
+      <div class="update-icon" aria-hidden="true">τ</div>
+      <div class="update-text">
+        <b>${v ? `Tau ${esc(v)} disponible` : 'Hay una versión nueva de Tau'}</b>
+        <span>Actualiza sin reinstalar. Tus datos se mantienen.</span>
+      </div>
+      <div class="update-btns">
+        <button class="btn btn-ghost" data-action="update-later">Ahora no</button>
+        <button class="btn btn-primary" data-action="update-now">Actualizar</button>
+      </div>`;
+    box.hidden = false;
+    box._worker = w;
+  }
+  function applyUpdate() {
+    const box = $('#update');
+    const w = box._worker || (swReg && swReg.waiting);
+    if (!w) { location.reload(); return; }
+    updating = true;
+    box.querySelector('[data-action="update-now"]').textContent = 'Actualizando…';
+    w.postMessage({ type: 'SKIP_WAITING' });
+    // Por si el navegador no avisa del cambio, se recarga igualmente.
+    setTimeout(() => location.reload(), 4000);
+  }
+  async function checkUpdates() {
+    if (!swReg) { toast('Las actualizaciones solo se comprueban con la app publicada en internet'); return; }
+    toast('Buscando actualizaciones…');
+    try { await swReg.update(); } catch (e) { toast('No se ha podido comprobar. ¿Tienes conexión?'); return; }
+    const w = swReg.waiting || swReg.installing;
+    if (!w) { toast(`Tienes la última versión (${APP_VERSION})`); return; }
+    if (w.state === 'installed') { showUpdate(w, true); return; }
+    w.addEventListener('statechange', () => { if (w.state === 'installed') showUpdate(w, true); });
+  }
+
   /* ================= Arranque ================= */
 
   save(); // guarda ya el formato 1.3 si venía de una versión anterior
@@ -2547,15 +2874,31 @@
   if (state.appearance.onboarded && state.appearance.hoyFull && current === 'hoy' && !lock.on) openFocus();
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); });
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (current === 'ajustes') render(); });
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').then((reg) => {
+        swReg = reg;
+        watchForUpdate(reg);
+        reg.update().catch(() => {});
+      }).catch(() => {});
+    });
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (updating) { location.reload(); return; }
+      if (current === 'ajustes') render();
+    });
+    // Al volver a la app se comprueba si hay versión nueva (como mucho una vez cada 30 minutos).
+    let lastCheck = Date.now();
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden || !swReg || Date.now() - lastCheck < 30 * 60000) return;
+      lastCheck = Date.now();
+      swReg.update().catch(() => {});
+    });
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
   window.Tau = {
     get state() { return state; },
     tagsFor, idsFor, patternIds, minutesInRange, stats, monthStats, yearStats, shiftMin, nextDayOff, isOffDay, isWorkDay,
-    idxOf, keyOfIdx, todayIdx, setDay, saveDay, normalize, carSim, catUsage, holidayOf, holidaysOfYear, easter, swapBalances,
+    idxOf, keyOfIdx, todayIdx, setDay, saveDay, normalize, carSim, catUsage, rulePreview, holidayOf, holidaysOfYear, easter, swapBalances,
     encryptPayload, decryptPayload, checkPin, loadSec, showLock, render, show, save, CARD_COLORS, THEMES, TAG_PALETTE
   };
 })();
