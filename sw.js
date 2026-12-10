@@ -1,45 +1,24 @@
-/* Tau — service worker: la app funciona sin conexión. */
+/* Tau — service worker: la app funciona sin conexión.
+   Todo está en la misma carpeta; la app no se conecta a ningún servidor externo. */
 'use strict';
 
-const VERSION = 'tau-1.1.1';
-const FONT_CACHE = 'tau-fonts-2';
-const SHELL = [
-  './',
-  './index.html',
-  './styles.css',
-  './app.js',
-  './manifest.webmanifest',
-  './icons/icon.svg',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png'
-];
-const FONTS_CSS = 'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap';
+const VERSION = 'tau-1.2.0';
+// Imprescindibles: si falta alguno, la instalación del modo sin conexión falla y se reintenta.
+const CORE = ['./', './index.html', './styles.css', './app.js', './theme.js', './manifest.webmanifest'];
+// Opcionales: si alguno falta en el servidor, la app sigue funcionando.
+const EXTRA = ['./jakarta-latin.woff2', './jakarta-latin-ext.woff2', './icon.svg', './icon-192.png',
+               './icon-512.png', './icon-maskable-512.png', './apple-touch-icon.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(VERSION);
-    await cache.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })));
-    // Las fuentes se intentan guardar ya; si falla, no impide la instalación.
-    try {
-      const fonts = await caches.open(FONT_CACHE);
-      let css = await fonts.match(FONTS_CSS);
-      if (!css) {
-        const res = await fetch(FONTS_CSS);
-        if (res.ok) { await fonts.put(FONTS_CSS, res.clone()); css = res; }
-      }
-      if (css) {
-        const text = await css.text();
-        const blocks = text.match(/\/\* latin(?:-ext)? \*\/\s*@font-face\s*\{[^}]*\}/g) || [];
-        const urls = [...new Set(blocks.map((b) => (b.match(/url\(([^)]+)\)/) || [])[1]).filter(Boolean))];
-        await Promise.all(urls.map(async (u) => {
-          if (await fonts.match(u)) return;
-          const r = await fetch(u, { mode: 'cors' });
-          if (r.ok) await fonts.put(u, r);
-        }));
-      }
-    } catch (e) { /* sin conexión durante la instalación */ }
+    await cache.addAll(CORE.map((u) => new Request(u, { cache: 'reload' })));
+    await Promise.all(EXTRA.map(async (u) => {
+      try {
+        const res = await fetch(new Request(u, { cache: 'reload' }));
+        if (res.ok) await cache.put(u, res);
+      } catch (e) { /* archivo opcional no disponible */ }
+    }));
     await self.skipWaiting();
   })());
 });
@@ -47,7 +26,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter((k) => k !== VERSION && k !== FONT_CACHE).map((k) => caches.delete(k)));
+    await Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k)));
     await self.clients.claim();
   })());
 });
@@ -56,27 +35,9 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-
-  // Fuentes de Google: primero la caché.
-  if (url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com') {
-    event.respondWith((async () => {
-      const cache = await caches.open(FONT_CACHE);
-      const hit = await cache.match(req);
-      if (hit) return hit;
-      try {
-        const res = await fetch(req);
-        if (res.ok || res.type === 'opaque') cache.put(req, res.clone());
-        return res;
-      } catch (e) {
-        return new Response('', { status: 504 });
-      }
-    })());
-    return;
-  }
-
   if (url.origin !== self.location.origin) return;
 
-  // Archivos de la app: se sirve la copia guardada y se actualiza en segundo plano.
+  // Se sirve la copia guardada y se actualiza en segundo plano.
   event.respondWith((async () => {
     const cache = await caches.open(VERSION);
     const isNav = req.mode === 'navigate';

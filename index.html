@@ -2,30 +2,24 @@
 <html lang="es" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
 <title>Tau</title>
 <meta name="description" content="Calendario laboral por turnos. Los datos se guardan solo en este dispositivo.">
 <meta name="theme-color" content="#121314">
 <meta name="color-scheme" content="dark light">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
-<link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
-<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="icon" href="icon-192.png" type="image/png" sizes="192x192">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Tau">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap">
+<link rel="preload" href="jakarta-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
-<script>
-  try {
-    var s = JSON.parse(localStorage.getItem('tau.v1'));
-    var th = s && s.appearance && s.appearance.theme;
-    if (th === 'light' || th === 'noir') document.documentElement.dataset.theme = th;
-  } catch (e) {}
-</script>
+<script src="theme.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -39,7 +33,8 @@
     <section class="view" id="view-hoy" aria-label="Hoy"></section>
     <section class="view" id="view-mes" aria-label="Mes" hidden></section>
     <section class="view" id="view-ano" aria-label="Año" hidden></section>
-    <section class="view" id="view-turno" aria-label="Turno" hidden></section>
+    <section class="view" id="view-dias" aria-label="Días" hidden></section>
+    <section class="view" id="view-coche" aria-label="Coche" hidden></section>
     <section class="view" id="view-ajustes" aria-label="Ajustes" hidden></section>
   </main>
 
@@ -57,9 +52,13 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
         <span>Año</span>
       </button>
-      <button class="tab" data-action="nav" data-view="turno">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/></svg>
-        <span>Turno</span>
+      <button class="tab" data-action="nav" data-view="dias">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M8 3v4M16 3v4M8.5 13.5l2.5 2.5 4.5-5"/></svg>
+        <span>Días</span>
+      </button>
+      <button class="tab" data-action="nav" data-view="coche">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16v-3.5l2-5h12l2 5V16"/><path d="M3 16h18v2.5H3z"/><circle cx="7.5" cy="16" r="1.6"/><circle cx="16.5" cy="16" r="1.6"/><path d="M5.5 12.5h13"/></svg>
+        <span>Coche</span>
       </button>
       <button class="tab" data-action="nav" data-view="ajustes">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>

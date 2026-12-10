@@ -1,11 +1,11 @@
-/* Tau 1.1 — calendario laboral por turnos.
+/* Tau 1.2 — calendario laboral por turnos.
    Todo se guarda en localStorage; nada sale del dispositivo. */
 'use strict';
 (function () {
 
-  const APP_VERSION = '1.1.1';
+  const APP_VERSION = '1.2';
   const STORE_KEY = 'tau.v1';
-  const SCHEMA = 2;
+  const SCHEMA = 3;
   const DAY_MS = 86400000;
   const MAX_PER_DAY = 2;
 
@@ -37,11 +37,6 @@
   ];
   const GROUPS = ['Universo', 'Océano', 'Fuego', 'Jungla'];
   const DEFAULT_CARD = 'galaxia';
-  const PRINTS = [
-    { id: 'esfera', name: 'Esfera de 24 h' },
-    { id: 'radar',  name: 'Radar' },
-    { id: 'puntos', name: 'Trama de puntos' }
-  ];
   const THEMES = [
     { id: 'light', name: 'Claro',     meta: '#F4F3EF', tint: 0.14 },
     { id: 'dark',  name: 'Oscuro',    meta: '#121314', tint: 0.6 },
@@ -98,11 +93,14 @@
   function scheduleText(tag) {
     if (!hasSchedule(tag)) return 'Sin horario';
     const d = shiftMin(tag);
-    return `${tag.start} – ${tag.end} · ${fmtDur(d)}${d === 1440 ? ' (24 h)' : ''}`.replace('24 h (24 h)', '24 h');
+    return d === 1440 ? `${tag.start} – ${tag.end} · 24 h` : `${tag.start} – ${tag.end} · ${fmtDur(d)}`;
   }
   function endsNextDay(tag) { return hasSchedule(tag) && toMin(tag.end) <= toMin(tag.start); }
   function fmtLongDate(i) { const p = partsOf(i); return `${cap(WD_LONG[p.wd])}, ${p.d} de ${MONTHS[p.m]} de ${p.y}`; }
+  function fmtShort(i) { const p = partsOf(i); return `${WD_SHORT[p.wd]} ${p.d} ${MONTHS_SHORT[p.m]}`; }
   const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  /** Para comparar nombres sin tildes ni mayúsculas. */
+  const normName = (s) => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 
   /* ================= Utilidades ================= */
 
@@ -129,22 +127,36 @@
     return `<span class="chips2${vertical ? ' v' : ''}">${tags.map((t) => chip(t)).join('')}</span>`;
   }
   const uid = () => 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const fix = (n) => Math.round(n * 100) / 100;
   const sameIds = (a, b) => a.length === b.length && a.every((x, k) => x === b[k]);
   const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const isObj = (o) => !!o && typeof o === 'object' && !Array.isArray(o);
 
   /* ================= Estado ================= */
 
   function defaultTags() {
     return [
-      { id: 'm', name: 'Mañana',       abbr: 'M', color: '#D9A441', start: '06:00', end: '14:00' },
-      { id: 't', name: 'Tarde',        abbr: 'T', color: '#C8693B', start: '14:00', end: '22:00' },
-      { id: 'n', name: 'Noche',        abbr: 'N', color: '#4A5D8C', start: '22:00', end: '06:00' },
-      { id: 'g', name: 'Guardia 24 h', abbr: 'G', color: '#B0505A', start: '08:00', end: '08:00' },
-      { id: 'l', name: 'Libre',        abbr: 'L', color: '#6B8F5E', start: null,    end: null },
-      { id: 'v', name: 'Vacaciones',   abbr: 'V', color: '#8C6BA8', start: null,    end: null }
+      { id: 'm', name: 'Mañana',               abbr: 'M',  color: '#D9A441', start: '06:00', end: '14:00' },
+      { id: 't', name: 'Tarde',                abbr: 'T',  color: '#C8693B', start: '14:00', end: '22:00' },
+      { id: 'n', name: 'Noche',                abbr: 'N',  color: '#4A5D8C', start: '22:00', end: '06:00' },
+      { id: 'g', name: 'Guardia 24 h',         abbr: 'G',  color: '#B0505A', start: '08:00', end: '08:00' },
+      { id: 'l', name: 'Libre',                abbr: 'L',  color: '#6B8F5E', start: null,    end: null },
+      { id: 'v', name: 'Vacaciones',           abbr: 'V',  color: '#8C6BA8', start: null,    end: null },
+      { id: 'ap', name: 'Asuntos particulares', abbr: 'AP', color: '#4F7EB8', start: null,   end: null },
+      { id: 'pn', name: 'Permiso de Navidad',  abbr: 'PN', color: '#6E9A9F', start: null,    end: null }
     ];
   }
+  function defaultSpecial() {
+    return {
+      link: true,
+      cats: [
+        { id: 'c-vac', name: 'Vacaciones', total: 22 },
+        { id: 'c-ap',  name: 'Asuntos particulares', total: 6 },
+        { id: 'c-pn',  name: 'Permiso de Navidad', total: 2 }
+      ],
+      used: {}
+    };
+  }
+  function defaultCar() { return { people: [], start: null, events: {}, settled: {} }; }
   function defaultState() {
     return {
       schema: SCHEMA,
@@ -152,7 +164,9 @@
       pattern: { cycle: [], start: todayKey() },
       overrides: {},
       notes: {},
-      appearance: { theme: 'dark', card: DEFAULT_CARD, print: 'esfera', name: '', hoyRange: 'week' },
+      special: defaultSpecial(),
+      car: defaultCar(),
+      appearance: { theme: 'dark', card: DEFAULT_CARD, name: '', hoyRange: 'week' },
       lastBackup: null
     };
   }
@@ -164,30 +178,32 @@
     for (const x of arr) if (ids.has(x) && !out.includes(x) && out.length < MAX_PER_DAY) out.push(x);
     return out;
   }
+  const cleanText = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
-  /** Comprueba y limpia unos datos (del almacenamiento o de una copia, de la 1.0 o la 1.1).
+  /** Comprueba y limpia unos datos (del almacenamiento o de una copia de la 1.0, 1.1 o 1.2).
       Devuelve null si no son válidos. */
   function normalize(raw) {
-    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.tags)) return null;
+    if (!isObj(raw) || !Array.isArray(raw.tags)) return null;
     const tags = [], ids = new Set();
     for (const t of raw.tags) {
-      if (!t || typeof t.id !== 'string' || !t.id || ids.has(t.id) || typeof t.name !== 'string') continue;
+      if (!isObj(t) || typeof t.id !== 'string' || !t.id || t.id.length > 40 || ids.has(t.id) || typeof t.name !== 'string') continue;
       const sched = isValidTime(t.start) && isValidTime(t.end);
       tags.push({
         id: t.id,
-        name: t.name.trim().slice(0, 30) || 'Sin nombre',
-        abbr: String(t.abbr || t.name.charAt(0) || '?').trim().slice(0, 3) || '?',
+        name: cleanText(t.name, 30) || 'Sin nombre',
+        abbr: cleanText(String(t.abbr || t.name.charAt(0) || '?'), 3) || '?',
         color: /^#[0-9a-fA-F]{6}$/.test(t.color) ? t.color.toUpperCase() : '#8E949B',
         start: sched ? t.start : null,
         end: sched ? t.end : null
       });
       ids.add(t.id);
+      if (tags.length >= 60) break;
     }
-    const p = raw.pattern && typeof raw.pattern === 'object' ? raw.pattern : {};
+    const p = isObj(raw.pattern) ? raw.pattern : {};
     const cycle = (Array.isArray(p.cycle) ? p.cycle : []).map((e) => normIds(e, ids)).filter((e) => e.length).slice(0, 366);
     const start = isValidKey(p.start) ? p.start : todayKey();
     const overrides = {};
-    if (raw.overrides && typeof raw.overrides === 'object') {
+    if (isObj(raw.overrides)) {
       for (const [k, v] of Object.entries(raw.overrides)) {
         if (!isValidKey(k)) continue;
         const list = normIds(v, ids);
@@ -195,21 +211,70 @@
       }
     }
     const notes = {};
-    if (raw.notes && typeof raw.notes === 'object') {
+    if (isObj(raw.notes)) {
       for (const [k, v] of Object.entries(raw.notes)) {
-        if (isValidKey(k) && typeof v === 'string' && v.trim()) notes[k] = v.trim().slice(0, 500);
+        const txt = cleanText(v, 500);
+        if (isValidKey(k) && txt) notes[k] = txt;
       }
     }
-    const a = raw.appearance && typeof raw.appearance === 'object' ? raw.appearance : {};
+    // Días especiales (1.2). Si la copia es antigua, se ponen los predeterminados.
+    let special = defaultSpecial();
+    if (isObj(raw.special) && Array.isArray(raw.special.cats)) {
+      const cats = [], cids = new Set();
+      for (const c of raw.special.cats) {
+        if (!isObj(c) || typeof c.id !== 'string' || !c.id || cids.has(c.id)) continue;
+        const total = Math.max(0, Math.min(366, Math.round(Number(c.total) || 0)));
+        cats.push({ id: c.id.slice(0, 40), name: cleanText(c.name, 40) || 'Sin nombre', total });
+        cids.add(c.id);
+        if (cats.length >= 30) break;
+      }
+      const used = {};
+      if (isObj(raw.special.used)) {
+        for (const [cid, years] of Object.entries(raw.special.used)) {
+          if (!cids.has(cid) || !isObj(years)) continue;
+          used[cid] = {};
+          for (const [y, n] of Object.entries(years)) {
+            if (/^\d{4}$/.test(y)) used[cid][y] = Math.max(0, Math.min(366, Math.round(Number(n) || 0)));
+          }
+        }
+      }
+      special = { link: raw.special.link !== false, cats, used };
+    }
+    // Coche compartido (1.2).
+    const car = defaultCar();
+    if (isObj(raw.car)) {
+      const pids = new Set();
+      if (Array.isArray(raw.car.people)) {
+        for (const pp of raw.car.people) {
+          if (!isObj(pp) || typeof pp.id !== 'string' || !pp.id || pids.has(pp.id)) continue;
+          const name = cleanText(pp.name, 24);
+          if (!name) continue;
+          car.people.push({ id: pp.id.slice(0, 40), name });
+          pids.add(pp.id);
+          if (car.people.length >= 8) break;
+        }
+      }
+      car.start = isValidKey(raw.car.start) ? raw.car.start : null;
+      if (isObj(raw.car.events)) {
+        for (const [k, ev] of Object.entries(raw.car.events)) {
+          if (!isValidKey(k) || !isObj(ev)) continue;
+          if (ev.type === 'skip') car.events[k] = { type: 'skip' };
+          else if (ev.type === 'fail' && pids.has(ev.actual)) car.events[k] = { type: 'fail', actual: ev.actual, mode: ev.mode === 'auto' ? 'auto' : 'note' };
+        }
+      }
+      if (isObj(raw.car.settled)) {
+        for (const [k, v] of Object.entries(raw.car.settled)) if (isValidKey(k) && isValidKey(v)) car.settled[k] = v;
+      }
+    }
+    const a = isObj(raw.appearance) ? raw.appearance : {};
     const appearance = {
       theme: THEMES.some((t) => t.id === a.theme) ? a.theme : 'dark',
       card: CARD_COLORS.some((c) => c.id === a.card) ? a.card : DEFAULT_CARD,
-      print: PRINTS.some((x) => x.id === a.print) ? a.print : 'esfera',
       name: typeof a.name === 'string' ? a.name.slice(0, 28) : '',
       hoyRange: a.hoyRange === 'month' ? 'month' : 'week'
     };
     const lastBackup = typeof raw.lastBackup === 'string' && !isNaN(Date.parse(raw.lastBackup)) ? raw.lastBackup : null;
-    return { schema: SCHEMA, tags, pattern: { cycle, start }, overrides, notes, appearance, lastBackup };
+    return { schema: SCHEMA, tags, pattern: { cycle, start }, overrides, notes, special, car, appearance, lastBackup };
   }
 
   function load() {
@@ -247,6 +312,7 @@
   function tagsFor(i) { return idsFor(i).map(tagById).filter(Boolean); }
   function noteOf(i) { return state.notes[keyOfIdx(i)] || ''; }
   function isOffDay(i) { const t = tagsFor(i); return t.length > 0 && t.every((x) => !hasSchedule(x)); }
+  function isWorkDay(i) { return tagsFor(i).some(hasSchedule); }
 
   /** Minutos de servicio dentro de [a, b) (minutos absolutos). Los turnos que cruzan la
       medianoche reparten sus horas entre los dos días y los solapes no se cuentan dos veces. */
@@ -291,77 +357,92 @@
     const sch = tags.filter(hasSchedule);
     if (!sch.length) return 'Sin servicio';
     const total = sch.reduce((s, t) => s + shiftMin(t), 0);
-    // Con dos jornadas, cada horario va en su línea para no invadir la esfera.
+    // Con dos jornadas, cada horario va en su línea.
     return `${sch.map((t) => `${t.start} – ${t.end}`).join('\n')} · ${fmtDur(total)}`;
+  }
+
+  /* ================= Días especiales ================= */
+
+  const catById = (id) => state.special.cats.find((c) => c.id === id) || null;
+  /** Etiqueta del calendario con el mismo nombre que la categoría (sin tildes ni mayúsculas). */
+  function linkedTag(cat) {
+    if (!state.special.link) return null;
+    const n = normName(cat.name);
+    return state.tags.find((t) => normName(t.name) === n) || null;
+  }
+  /** Días gastados de una categoría en un año: del calendario si está asociada, si no, a mano. */
+  function catUsage(cat, y) {
+    const tag = linkedTag(cat);
+    if (tag) {
+      const a = monthStartIdx(y, 0), b = monthStartIdx(y + 1, 0), t = todayIdx();
+      let past = 0, future = 0;
+      for (let i = a; i < b; i++) {
+        if (idsFor(i).includes(tag.id)) { if (i <= t) past++; else future++; }
+      }
+      return { linked: tag, used: past + future, past, future, left: cat.total - past - future };
+    }
+    const used = (state.special.used[cat.id] && state.special.used[cat.id][y]) || 0;
+    return { linked: null, used, past: used, future: 0, left: cat.total - used };
+  }
+
+  /* ================= Coche compartido ================= */
+
+  const personById = (id) => state.car.people.find((p) => p.id === id) || null;
+  const personName = (id) => (personById(id) || { name: '?' }).name;
+  function carReady() { return state.car.people.length >= 2 && !!state.car.start; }
+
+  /** Recorre los días de trabajo desde el inicio y calcula quién conduce cada uno.
+      - Cada día de trabajo le toca al siguiente de la lista.
+      - Si alguien falla y se elige «cambiar la cadencia», el que falló conduce en el
+        siguiente turno de quien le cubrió (devuelve el viaje).
+      - Si se elige «anotar», la cadencia sigue igual y queda una deuda pendiente. */
+  function carSim(until) {
+    const res = { trips: new Map(), debts: [], pending: [] };
+    if (!carReady()) return res;
+    const order = state.car.people.map((p) => p.id);
+    const n = order.length;
+    let ptr = 0;
+    const pending = [];
+    for (let i = idxOf(state.car.start); i <= until; i++) {
+      if (!isWorkDay(i)) continue;
+      const key = keyOfIdx(i);
+      const ev = state.car.events[key];
+      if (ev && ev.type === 'skip') { res.trips.set(i, { skip: true }); continue; }
+      const owner = order[ptr];
+      ptr = (ptr + 1) % n;
+      let planned = owner, repayTo = null;
+      const k = pending.findIndex((d) => d.creditor === owner);
+      if (k >= 0) { planned = pending[k].debtor; repayTo = owner; pending.splice(k, 1); }
+      const trip = { owner, planned, driver: planned, repayTo, failed: null, mode: null };
+      if (ev && ev.type === 'fail' && ev.actual !== planned && personById(ev.actual)) {
+        trip.failed = planned;
+        trip.driver = ev.actual;
+        trip.mode = ev.mode;
+        if (ev.mode === 'auto') pending.push({ debtor: planned, creditor: ev.actual, from: i });
+        else res.debts.push({ debtor: planned, creditor: ev.actual, from: i, key, settled: state.car.settled[key] || null });
+      }
+      res.trips.set(i, trip);
+    }
+    res.pending = pending;
+    return res;
   }
 
   /* ================= Tarjeta ================= */
 
   const colorById = (id) => CARD_COLORS.find((c) => c.id === id) || CARD_COLORS.find((c) => c.id === DEFAULT_CARD);
 
-  function printSVG(kind, accent, tags) {
-    let g = '';
-    if (kind === 'esfera') {
-      const cx = 266, cy = 94, R1 = 62, R2 = 55, RA = (R1 + R2) / 2;
-      const pt = (min, r) => {
-        const a = (min / 1440) * Math.PI * 2 - Math.PI / 2;
-        return [fix(cx + r * Math.cos(a)), fix(cy + r * Math.sin(a))];
-      };
-      g += `<g fill="none" stroke="${accent}">`;
-      g += `<circle cx="${cx}" cy="${cy}" r="${R1}" stroke-width="0.8" opacity="0.6"/>`;
-      g += `<circle cx="${cx}" cy="${cy}" r="${R2}" stroke-width="0.8" opacity="0.6"/>`;
-      for (let h = 0; h < 24; h++) {
-        const major = h % 6 === 0;
-        const [x0, y0] = pt(h * 60, R2 - (major ? 9 : 4.5));
-        const [x1, y1] = pt(h * 60, R2 - 1.5);
-        g += `<line x1="${x0}" y1="${y0}" x2="${x1}" y2="${y1}" stroke-width="${major ? 1.7 : 0.8}" opacity="${major ? 0.95 : 0.6}"/>`;
-      }
-      g += '</g>';
-      g += `<g fill="${accent}" font-family="'Plus Jakarta Sans', sans-serif" font-size="8" font-weight="600" text-anchor="middle" dominant-baseline="central" opacity="0.85">`;
-      for (const h of [0, 6, 12, 18]) {
-        const [x, y] = pt(h * 60, R2 - 17);
-        g += `<text x="${x}" y="${y}">${pad(h)}</text>`;
-      }
-      g += '</g>';
-      for (const tag of tags) {
-        if (!hasSchedule(tag)) continue;
-        const s = toMin(tag.start), d = shiftMin(tag);
-        if (d >= 1440) {
-          g += `<circle class="arc" cx="${cx}" cy="${cy}" r="${RA}" fill="none" stroke="${accent}" stroke-width="6"/>`;
-        } else {
-          const [x0, y0] = pt(s, RA), [x1, y1] = pt(s + d, RA);
-          g += `<path class="arc" d="M${x0} ${y0} A${RA} ${RA} 0 ${d > 720 ? 1 : 0} 1 ${x1} ${y1}" fill="none" stroke="${accent}" stroke-width="6"/>`;
-        }
-      }
-    } else if (kind === 'radar') {
-      g += `<g fill="none" stroke="${accent}" stroke-width="0.7" opacity="0.3">`;
-      for (let r = 16; r <= 410; r += 16) g += `<circle cx="0" cy="200" r="${r}"/>`;
-      g += '</g>';
-    } else if (kind === 'puntos') {
-      const step = 10;
-      g += `<g fill="${accent}" opacity="0.45">`;
-      for (let x = step / 2; x < 350; x += step) {
-        for (let y = step / 2; y < 200; y += step) {
-          const t = (x / 350) * 0.55 + (y / 200) * 0.45; // 0 arriba a la izquierda, 1 abajo a la derecha
-          const r = Math.pow(t, 2) * 2.7;
-          if (r < 0.18) continue;
-          g += `<circle cx="${x}" cy="${y}" r="${fix(r)}"/>`;
-        }
-      }
-      g += '</g>';
-    }
-    return `<svg class="tcard-print" viewBox="0 0 350 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true" data-print="${kind}">${g}</svg>`;
+  /** Símbolo τ de la tarjeta. */
+  function tauSVG(accent) {
+    return `<svg class="tcard-print" viewBox="0 0 350 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+      <text x="272" y="92" text-anchor="middle" dominant-baseline="central" font-family="Georgia, 'Noto Serif', 'Times New Roman', serif" font-weight="700" font-size="178" fill="${accent}" opacity="0.88">τ</text>
+    </svg>`;
   }
 
   function cardHTML(i, opts = {}) {
     const ap = state.appearance;
     const col = colorById(opts.card || ap.card);
-    const print = opts.print || ap.print;
     const tags = opts.tags !== undefined ? opts.tags : tagsFor(i);
     const style = `--from:${col.from};--to:${col.to}`;
-    if (opts.mini) {
-      return `<div class="tcard tcard-mini" style="${style}">${printSVG(print, col.accent, tags)}</div>`;
-    }
     const p = partsOf(i);
     const top = i === todayIdx() ? `Hoy · ${WD_LONG[p.wd]} ${p.d}` : `${cap(WD_LONG[p.wd])} ${p.d} ${MONTHS_SHORT[p.m]}`;
     const name = dayName(tags);
@@ -369,7 +450,7 @@
     const el = opts.button ? 'button' : 'div';
     const attrs = opts.button ? ` data-action="day" data-idx="${i}" aria-label="${esc(top)}: ${esc(name)}. Cambiar este día"` : '';
     return `<${el} class="tcard${tags.length > 1 ? ' two' : ''}" style="${style}"${attrs}>
-      ${printSVG(print, col.accent, tags)}
+      ${tauSVG(col.accent)}
       <div class="tcard-top">${esc(top)}</div>
       <div class="tcard-name">${esc(name)}</div>
       <div class="tcard-time">${esc(dayTime(tags))}</div>
@@ -380,10 +461,13 @@
 
   /* ================= Vistas ================= */
 
-  const VIEWS = { hoy: 'Hoy', mes: 'Mes', ano: 'Año', turno: 'Turno', ajustes: 'Ajustes' };
+  const VIEWS = { hoy: 'Hoy', mes: 'Mes', ano: 'Año', dias: 'Días', coche: 'Coche', ajustes: 'Ajustes' };
   let current = 'hoy';
   let monthView = (() => { const p = partsOf(todayIdx()); return { y: p.y, m: p.m }; })();
   let yearView = partsOf(todayIdx()).y;
+  let diasYear = partsOf(todayIdx()).y;
+  let ajustesTab = 'turno';
+  let installPrompt = null;
 
   const NOTE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M8 12h8M8 16h5"/></svg>';
   const ARROW_L = '<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>';
@@ -395,7 +479,24 @@
   }
   function dayLabel(i) {
     const t = tagsFor(i);
-    return `${fmtLongDate(i)}${t.length ? ': ' + dayName(t) : ''}${overrideOf(i) !== undefined ? ' (cambio de un día)' : ''}${noteOf(i) ? ' (con nota)' : ''}`;
+    return `${fmtLongDate(i)}${t.length ? ': ' + dayName(t) : ''}${overrideOf(i) !== undefined ? ' (cambio de un día)' : ''}${noteOf(i) ? '. Nota: ' + noteOf(i) : ''}`;
+  }
+
+  /** Notas de un intervalo, a la vista. */
+  function notesListHTML(a, b, title) {
+    const t = todayIdx();
+    let rows = '';
+    for (let i = a; i < b; i++) {
+      const note = noteOf(i);
+      if (!note) continue;
+      const p = partsOf(i);
+      rows += `<button class="note-row${i === t ? ' is-today' : ''}" data-action="day" data-idx="${i}">
+        <span class="when">${WD_SHORT[p.wd]}<b class="num">${p.d}</b>${MONTHS_SHORT[p.m]}</span>
+        <span class="txt">${esc(note)}</span>
+      </button>`;
+    }
+    if (!rows) return '';
+    return `<div class="panel"><h2 class="label">${esc(title)}</h2><div class="notes-list">${rows}</div></div>`;
   }
 
   function weekHTML(t) {
@@ -448,14 +549,24 @@
       : `<div class="stat-value">${esc(cap(WD_SHORT[partsOf(off).wd]))} <span class="num">${partsOf(off).d}</span> <small>${MONTHS_SHORT[partsOf(off).m]}</small></div>
          <div class="stat-sub">${off - t === 1 ? 'Mañana' : `En <span class="num">${off - t}</span> días`} · ${esc(dayName(tagsFor(off)))}</div>`;
     const range = state.appearance.hoyRange;
-    const note = noteOf(t);
     const setup = state.pattern.cycle.length ? '' :
-      `<div class="notice"><span>Configura tu turno fijo para rellenar el calendario.</span><button class="btn" data-action="nav" data-view="turno">Configurar</button></div>`;
+      `<div class="notice"><span>Configura tu turno fijo para rellenar el calendario.</span><button class="btn" data-action="goto-turno">Configurar</button></div>`;
+    let carLine = '';
+    if (carReady() && isWorkDay(t)) {
+      const trip = carSim(t).trips.get(t);
+      if (trip && !trip.skip) {
+        carLine = `<div class="panel row-between" style="padding:12px 16px"><span class="muted">Coche hoy</span><button class="btn btn-ghost" data-action="nav" data-view="coche" style="min-height:30px;padding:0;color:var(--text)"><b>${esc(personName(trip.driver))}</b></button></div>`;
+      }
+    }
+    const mon = t - p.wd;
+    const notes = range === 'month'
+      ? notesListHTML(monthStartIdx(p.y, p.m), monthStartIdx(p.y, p.m + 1), `Notas de ${MONTHS[p.m]}`)
+      : notesListHTML(mon, mon + 7, 'Notas de la semana');
 
     $('#view-hoy').innerHTML = `
       ${cardHTML(t, { button: true })}
-      ${note ? `<div class="panel note-card">${NOTE_ICON}<p>${esc(note)}</p></div>` : ''}
       ${setup}
+      ${carLine}
       <div class="panel">
         <div class="row-between" style="margin-bottom:12px">
           <h2 class="label" style="margin:0">${range === 'month' ? esc(cap(MONTHS[p.m])) : 'Esta semana'}</h2>
@@ -466,6 +577,7 @@
         </div>
         ${range === 'month' ? monthGridHTML(p.y, p.m, { compact: true, dimPast: true }) : weekHTML(t)}
       </div>
+      ${notes}
       <div class="grid-2">
         <div class="panel"><h2 class="label">Próximo libre</h2>${offHTML}</div>
         <div class="panel"><h2 class="label">Horas del mes</h2>${statHours(monthMinutes(p.y, p.m), `en ${MONTHS[p.m]}`)}</div>
@@ -503,6 +615,7 @@
         </div>
       </div>
       ${monthGridHTML(y, m)}
+      ${notesListHTML(first, next, `Notas de ${MONTHS[m]}`)}
       <div class="panel">
         <div class="kv">
           <div class="kv-item"><div class="k">Previstas</div><div class="v num">${durHTML(mm.total)}</div></div>
@@ -511,7 +624,7 @@
         </div>
       </div>
       <div class="panel"><h2 class="label">Leyenda</h2>${legendHTML(first, next)}</div>
-      <p class="hint">Toca un día para cambiar sus jornadas (hasta dos) o escribir una nota. Un punto indica un cambio; una raya, una nota.</p>`;
+      <p class="hint">Toca un día para sustituir su jornada, poner dos o escribir una nota. Un punto indica un cambio; una raya, una nota.</p>`;
   }
 
   function miniMonthHTML(y, m) {
@@ -542,10 +655,7 @@
     for (let m = 0; m < 12; m++) months += miniMonthHTML(y, m);
     $('#view-ano').innerHTML = `
       <div class="page-head">
-        <div>
-          <p class="kicker">Año</p>
-          <h1 class="page-title num">${y}</h1>
-        </div>
+        <div><p class="kicker">Año</p><h1 class="page-title num">${y}</h1></div>
         <div class="nav-btns">
           <button class="btn" data-action="year-today">Este año</button>
           <button class="btn btn-icon" data-action="year-prev" aria-label="Año anterior">${ARROW_L}</button>
@@ -564,7 +674,254 @@
       <p class="hint">Toca un mes para verlo entero o un día para cambiarlo.</p>`;
   }
 
-  function renderTurno() {
+  /* ----- Días especiales ----- */
+
+  function renderDias() {
+    const y = diasYear;
+    const sp = state.special;
+    const cats = sp.cats.map((cat) => {
+      const u = catUsage(cat, y);
+      const pct = cat.total ? Math.min(100, (u.used / cat.total) * 100) : (u.used ? 100 : 0);
+      const wantsLink = sp.link && !u.linked;
+      const foot = u.linked
+        ? `<span class="linked">${chip(u.linked)} Se descuenta del calendario</span>`
+        : `<span class="stepper">
+             <button class="btn" data-action="cat-minus" data-id="${esc(cat.id)}" aria-label="Quitar un día usado">−</button>
+             <span class="num">${u.used}</span>
+             <button class="btn" data-action="cat-plus" data-id="${esc(cat.id)}" aria-label="Añadir un día usado">+</button>
+           </span>
+           ${wantsLink ? `<button class="btn btn-ghost" data-action="cat-make-tag" data-id="${esc(cat.id)}">Crear etiqueta «${esc(cat.name)}»</button>` : ''}`;
+      const meta = u.linked
+        ? `<span class="num">${u.used}</span> marcados en el calendario (<span class="num">${u.past}</span> disfrutados, <span class="num">${u.future}</span> previstos)`
+        : `<span class="num">${u.used}</span> usados (contados a mano)`;
+      return `<div class="panel">
+        <div class="cat-head">
+          <button class="cat-name" data-action="cat-edit" data-id="${esc(cat.id)}">${esc(cat.name)}</button>
+          <div class="cat-left num${u.left < 0 ? ' over' : ''}">${u.left}<small> de ${cat.total}</small></div>
+        </div>
+        <div class="cat-meta">${meta}${u.left < 0 ? ` · <b style="color:var(--danger)">te pasas en ${-u.left}</b>` : ''}</div>
+        <div class="bar" aria-hidden="true"><span style="width:${pct.toFixed(1)}%"></span></div>
+        <div class="cat-foot">${foot}</div>
+      </div>`;
+    }).join('');
+
+    $('#view-dias').innerHTML = `
+      <div class="page-head">
+        <div><p class="kicker">Permisos y vacaciones</p><h1 class="page-title">Días <span class="num">${y}</span></h1></div>
+        <div class="nav-btns">
+          <button class="btn btn-icon" data-action="dias-prev" aria-label="Año anterior">${ARROW_L}</button>
+          <button class="btn btn-icon" data-action="dias-next" aria-label="Año siguiente">${ARROW_R}</button>
+        </div>
+      </div>
+      <div class="panel">
+        <label class="switch" style="margin-top:0"><span><b>Asociar con el calendario</b><br><span class="small muted">Las categorías con el mismo nombre que una etiqueta se descuentan solas al marcar esos días.</span></span>
+          <input type="checkbox" id="specialLink" ${sp.link ? 'checked' : ''}></label>
+      </div>
+      ${cats || '<p class="hint">No hay categorías.</p>'}
+      <div class="btn-row"><button class="btn" data-action="cat-new">Añadir categoría</button></div>
+      <p class="hint">Los totales son los días que te corresponden cada año; tócalos para cambiarlos. Revisa que coincidan con lo que te reconoce tu unidad.</p>`;
+  }
+
+  function openCatSheet(id) {
+    const cat = id ? catById(id) : { id: null, name: '', total: 0 };
+    openSheet(`
+      <h2 class="sheet-title" id="sheetTitle">${id ? 'Editar categoría' : 'Nueva categoría'}</h2>
+      <form id="catForm" novalidate>
+        <label class="field"><span>Nombre (igual que la etiqueta del calendario para asociarla)</span>
+          <input class="input" name="name" maxlength="40" required value="${esc(cat.name)}" placeholder="Asuntos particulares" autocomplete="off"></label>
+        <label class="field"><span>Días al año</span>
+          <input class="input num" name="total" type="number" inputmode="numeric" min="0" max="366" step="1" value="${cat.total}"></label>
+        <p class="error" id="catError" role="alert"></p>
+        <div class="btn-row">
+          <button type="submit" class="btn btn-primary">Guardar</button>
+          <button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button>
+          ${id ? '<button type="button" class="btn btn-danger" data-action="cat-delete" style="margin-left:auto">Borrar</button>' : ''}
+        </div>
+      </form>`, { type: 'cat', id });
+  }
+
+  function saveCat(form) {
+    const name = form.name.value.trim().slice(0, 40);
+    const total = Math.round(Number(form.total.value));
+    if (!name) { $('#catError').textContent = 'Escribe un nombre.'; return; }
+    if (!Number.isFinite(total) || total < 0 || total > 366) { $('#catError').textContent = 'Indica un número de días entre 0 y 366.'; return; }
+    const id = sheetCtx && sheetCtx.id;
+    if (id) Object.assign(catById(id), { name, total });
+    else state.special.cats.push({ id: 'c-' + uid(), name, total });
+    save(); closeSheet(); render();
+    toast(id ? 'Categoría guardada' : 'Categoría creada');
+  }
+
+  /* ----- Coche compartido ----- */
+
+  function renderCoche() {
+    const car = state.car;
+    if (!carReady()) {
+      $('#view-coche').innerHTML = `
+        <div class="page-head"><div><p class="kicker">Coche compartido</p><h1 class="page-title">Coche</h1></div></div>
+        <div class="panel">
+          <p style="margin-top:0">Lleva la cuenta de quién se lleva el coche en cada turno.</p>
+          <p class="hint">Cada día de trabajo (con horario en tu calendario) conduce el siguiente de la lista. Si alguien falla, marcas quién se llevó el coche y eliges entre cambiar la cadencia para que devuelva el viaje o seguir igual y anotar que lo debe.</p>
+          <div class="btn-row"><button class="btn btn-primary" data-action="car-setup">Configurar el grupo</button></div>
+        </div>`;
+      return;
+    }
+    const t = todayIdx();
+    const sim = carSim(t + 120);
+    const days = [...sim.trips.keys()];
+    const past = days.filter((i) => i < t).slice(-4);
+    const next = days.filter((i) => i >= t).slice(0, 10);
+    const nextTrip = days.find((i) => i >= t && !sim.trips.get(i).skip);
+    let hero = '<p class="muted" style="margin:0">No hay días de trabajo próximos en el calendario.</p>';
+    if (nextTrip !== undefined) {
+      const tr = sim.trips.get(nextTrip);
+      hero = `<p class="kicker">${nextTrip === t ? 'Hoy conduce' : `Próximo viaje · ${esc(fmtShort(nextTrip))}`}</p>
+        <div class="driver-big">${esc(personName(tr.driver))}</div>
+        ${tr.repayTo && !tr.failed ? `<p class="hint" style="margin-top:6px">Devuelve el viaje a ${esc(personName(tr.repayTo))}.</p>` : ''}`;
+    }
+    const row = (i) => {
+      const tr = sim.trips.get(i);
+      let who, st = '';
+      if (tr.skip) { who = '<span class="muted">Sin coche compartido</span>'; }
+      else {
+        who = esc(personName(tr.driver));
+        if (tr.failed) st = `<span class="st warn">Falló ${esc(personName(tr.failed))} · ${tr.mode === 'auto' ? 'devolverá el viaje' : 'debe un viaje'}</span>`;
+        else if (tr.repayTo) st = `<span class="st">Devuelve el viaje a ${esc(personName(tr.repayTo))}</span>`;
+      }
+      const p = partsOf(i);
+      return `<button class="trip${i === t ? ' is-today' : ''}${i < t ? ' is-past' : ''}" data-action="trip" data-idx="${i}">
+        <span class="d">${WD_SHORT[p.wd]} <b class="num">${p.d}</b> ${MONTHS_SHORT[p.m]}</span>
+        ${chips(tagsFor(i))}
+        <span class="who">${who}${st}</span>
+      </button>`;
+    };
+    const debts = sim.debts.filter((d) => !d.settled);
+    const debtHTML = debts.length || sim.pending.length
+      ? debts.map((d) => `<div class="row-between" style="padding:8px 0;border-bottom:1px solid var(--line)">
+            <span><b>${esc(personName(d.debtor))}</b> debe un viaje a <b>${esc(personName(d.creditor))}</b><br><span class="small muted">Falló el ${esc(fmtShort(d.from))}</span></span>
+            <button class="btn" data-action="car-settle" data-key="${d.key}">Saldado</button>
+          </div>`).join('') +
+        sim.pending.map((d) => `<div style="padding:8px 0;border-bottom:1px solid var(--line)"><b>${esc(personName(d.debtor))}</b> devolverá el viaje a <b>${esc(personName(d.creditor))}</b> en su próximo turno</div>`).join('')
+      : '<p class="muted small" style="margin:0">No hay viajes pendientes.</p>';
+    const counts = {};
+    for (const [i, tr] of sim.trips) if (i <= t && !tr.skip) counts[tr.driver] = (counts[tr.driver] || 0) + 1;
+    const countHTML = car.people.map((p) => `<div class="count-row"><span>${esc(p.name)}</span><b class="num">${counts[p.id] || 0}</b></div>`).join('');
+
+    $('#view-coche').innerHTML = `
+      <div class="page-head"><div><p class="kicker">Coche compartido</p><h1 class="page-title">Coche</h1></div>
+        <div class="nav-btns"><button class="btn" data-action="car-setup">Editar grupo</button></div></div>
+      <div class="panel">${hero}</div>
+      <div class="panel">
+        <h2 class="label">Viajes</h2>
+        ${past.map(row).join('')}${next.map(row).join('') || '<p class="muted small">Sin viajes próximos.</p>'}
+        <p class="hint">Toca un viaje para marcar que alguien falló o que ese día no se compartió coche.</p>
+      </div>
+      <div class="panel"><h2 class="label">Viajes debidos</h2>${debtHTML}</div>
+      <div class="panel"><h2 class="label">Viajes hechos desde el ${esc(fmtShort(idxOf(car.start)))}</h2>${countHTML}</div>`;
+  }
+
+  function openCarSetup(names) {
+    const car = state.car;
+    const list = names || (car.people.length ? car.people.map((p) => p.name) : ['', '']);
+    const rows = list.map((n, k) => `<div class="person-row">
+        <span class="n num">${k + 1}</span>
+        <input class="input" name="person" maxlength="24" value="${esc(n)}" placeholder="${['Pedro', 'Antonio', 'Juan', 'Luis'][k] || 'Nombre'}" autocomplete="off">
+        <button type="button" class="btn btn-icon" data-action="car-del-person" data-pos="${k}" aria-label="Quitar persona ${k + 1}">×</button>
+      </div>`).join('');
+    openSheet(`
+      <h2 class="sheet-title" id="sheetTitle">Grupo del coche</h2>
+      <form id="carForm" novalidate>
+        <p class="hint" style="margin-top:6px">En el orden en que se turnan el coche. El primero conduce el primer día de trabajo a partir de la fecha de inicio.</p>
+        <div class="people" style="margin-top:12px">${rows}</div>
+        <div class="btn-row" style="margin-top:8px">${list.length < 8 ? '<button type="button" class="btn" data-action="car-add-person">Añadir persona</button>' : ''}</div>
+        <label class="field"><span>Primer día de la cadencia</span>
+          <input class="input" type="date" name="start" value="${esc(car.start || todayKey())}"></label>
+        <p class="error" id="carError" role="alert"></p>
+        <div class="btn-row">
+          <button type="submit" class="btn btn-primary">Guardar</button>
+          <button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button>
+          ${car.people.length ? '<button type="button" class="btn btn-danger" data-action="car-reset" style="margin-left:auto">Borrar grupo</button>' : ''}
+        </div>
+      </form>`, { type: 'car' });
+  }
+  const carFormNames = () => [...document.querySelectorAll('#carForm [name="person"]')].map((x) => x.value);
+
+  function saveCar(form) {
+    const names = carFormNames().map((n) => n.trim().slice(0, 24)).filter(Boolean);
+    if (names.length < 2) { $('#carError').textContent = 'Hacen falta al menos dos personas.'; return; }
+    const lower = names.map(normName);
+    if (new Set(lower).size !== lower.length) { $('#carError').textContent = 'Hay nombres repetidos.'; return; }
+    if (!isValidKey(form.start.value)) { $('#carError').textContent = 'Elige el primer día.'; return; }
+    const old = state.car.people;
+    // Se conservan los identificadores de las personas que siguen (por nombre).
+    const people = names.map((name) => {
+      const prev = old.find((p) => normName(p.name) === normName(name));
+      return { id: prev ? prev.id : 'p-' + uid(), name };
+    });
+    const ids = new Set(people.map((p) => p.id));
+    for (const [k, ev] of Object.entries(state.car.events)) if (ev.type === 'fail' && !ids.has(ev.actual)) delete state.car.events[k];
+    state.car.people = people;
+    state.car.start = form.start.value;
+    save(); closeSheet(); render();
+    toast('Grupo guardado');
+  }
+
+  function openTripSheet(i, step, actual) {
+    const sim = carSim(i);
+    const tr = sim.trips.get(i);
+    if (!tr) return;
+    const key = keyOfIdx(i);
+    const ev = state.car.events[key];
+    const title = `<h2 class="sheet-title" id="sheetTitle">${esc(fmtLongDate(i))}</h2>`;
+    let body = '';
+    if (tr.skip) {
+      body = `<p class="sheet-sub">Ese día no se compartió coche.</p>
+        <div class="btn-row"><button class="btn btn-primary" data-action="trip-clear">Quitar la marca</button><button class="btn btn-ghost" data-action="close-sheet">Cerrar</button></div>`;
+    } else if (tr.failed) {
+      body = `<p class="sheet-sub">Le tocaba a ${esc(personName(tr.failed))}, que falló. Se llevó el coche ${esc(personName(tr.driver))}.</p>
+        <p class="hint">${tr.mode === 'auto' ? `Cadencia cambiada: ${esc(personName(tr.failed))} conducirá en el próximo turno de ${esc(personName(tr.driver))}.` : `Anotado: ${esc(personName(tr.failed))} debe un viaje a ${esc(personName(tr.driver))}.`}</p>
+        <div class="btn-row"><button class="btn btn-primary" data-action="trip-clear">Quitar la marca</button><button class="btn btn-ghost" data-action="close-sheet">Cerrar</button></div>`;
+    } else if (step === 'who') {
+      const others = state.car.people.filter((p) => p.id !== tr.planned);
+      body = `<p class="sheet-sub">Falló ${esc(personName(tr.planned))}. ¿Quién se llevó el coche?</p>
+        ${others.map((p) => `<button class="opt" data-action="trip-who" data-id="${esc(p.id)}"><b>${esc(p.name)}</b></button>`).join('')}
+        <div class="btn-row"><button class="btn btn-ghost" data-action="trip-back">Atrás</button></div>`;
+    } else if (step === 'mode') {
+      const f = esc(personName(tr.planned)), a = esc(personName(actual));
+      body = `<p class="sheet-sub">${a} se llevó el coche en lugar de ${f}. ${f} tiene que devolver el viaje.</p>
+        <button class="opt" data-action="trip-mode" data-mode="auto"><b>Cambiar la cadencia</b><span>${f} conducirá en el próximo turno de ${a}, y después todo sigue como siempre.</span></button>
+        <button class="opt" data-action="trip-mode" data-mode="note"><b>Seguir con la cadencia normal</b><span>Se anota que ${f} debe un viaje a ${a}; lo marcarás como saldado cuando lo devuelva.</span></button>
+        <div class="btn-row"><button class="btn btn-ghost" data-action="trip-back">Atrás</button></div>`;
+    } else {
+      body = `<p class="sheet-sub">Le toca a <b>${esc(personName(tr.planned))}</b>${tr.repayTo ? ` (devuelve el viaje a ${esc(personName(tr.repayTo))})` : ''}.</p>
+        <button class="opt" data-action="trip-fail"><b>Falló ${esc(personName(tr.planned))}</b><span>Marcar quién se llevó el coche.</span></button>
+        <button class="opt" data-action="trip-skip"><b>No se compartió coche</b><span>Ese día no cuenta y la cadencia no avanza.</span></button>
+        <div class="btn-row"><button class="btn btn-ghost" data-action="close-sheet">Cerrar</button></div>`;
+    }
+    void ev;
+    const wasOpen = !$('#sheet').hidden && sheetCtx && sheetCtx.type === 'trip';
+    if (wasOpen) {
+      $('#sheetBody').innerHTML = '<div class="sheet-grip"></div>' + title + body;
+      sheetCtx = { type: 'trip', idx: i, step, actual };
+    } else {
+      openSheet(title + body, { type: 'trip', idx: i, step, actual });
+    }
+  }
+
+  function setCarEvent(i, ev) {
+    const key = keyOfIdx(i);
+    const prev = state.car.events[key];
+    if (ev) state.car.events[key] = ev; else delete state.car.events[key];
+    save(); closeSheet(); render();
+    toast(ev ? 'Viaje marcado' : 'Marca quitada', {
+      label: 'Deshacer',
+      fn: () => { if (prev) state.car.events[key] = prev; else delete state.car.events[key]; save(); render(); }
+    });
+  }
+
+  /* ----- Ajustes (turno, apariencia y datos) ----- */
+
+  function turnoHTML() {
     const c = state.pattern.cycle;
     const cycle = c.length
       ? c.map((ids, k) => {
@@ -585,12 +942,10 @@
     const tags = state.tags.map((tag) => `
       <button class="tag-row" data-action="tag-edit" data-id="${esc(tag.id)}">
         ${chip(tag, 'chip-lg')}
-        <div class="info"><div>${esc(tag.name)}</div><div class="num">${esc(scheduleText(tag))}${endsNextDay(tag) ? ' · termina al día siguiente' : ''}</div></div>
+        <div class="info"><div>${esc(tag.name)}</div><div class="num">${esc(scheduleText(tag))}${endsNextDay(tag) && shiftMin(tag) < 1440 ? ' · termina al día siguiente' : ''}</div></div>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
       </button>`).join('');
-
-    $('#view-turno').innerHTML = `
-      <div class="page-head"><div><p class="kicker">Configuración</p><h1 class="page-title">Turno</h1></div></div>
+    return `
       <div class="panel">
         <h2 class="label">Turno fijo</h2>
         <div class="cycle">${cycle}</div>
@@ -611,7 +966,7 @@
       </div>`;
   }
 
-  function renderAjustes() {
+  function aparienciaHTML() {
     const ap = state.appearance;
     const t = todayIdx();
     const swatches = GROUPS.map((g) => `
@@ -621,18 +976,8 @@
           <span class="swatch-dot" style="background:linear-gradient(135deg,${c.from},${c.to})"><i style="background:${c.accent}"></i></span>
           ${esc(c.name)}
         </button>`).join('')}</div>`).join('');
-    const prints = PRINTS.map((p) => `
-      <button class="print-opt" data-action="set-print" data-id="${p.id}" aria-pressed="${ap.print === p.id}">
-        ${cardHTML(t, { mini: true, print: p.id })}${esc(p.name)}
-      </button>`).join('');
     const themes = THEMES.map((th) => `<button data-action="set-theme" data-id="${th.id}" aria-pressed="${ap.theme === th.id}">${th.name}</button>`).join('');
-    const last = state.lastBackup
-      ? new Date(state.lastBackup).toLocaleString('es-ES', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
-      : 'Nunca';
-    const offline = 'serviceWorker' in navigator && navigator.serviceWorker.controller ? 'Disponible sin conexión.' : 'Preparando el modo sin conexión…';
-
-    $('#view-ajustes').innerHTML = `
-      <div class="page-head"><div><p class="kicker">Apariencia y datos</p><h1 class="page-title">Ajustes</h1></div></div>
+    return `
       <div id="previewCard">${cardHTML(t)}</div>
       <div class="panel">
         <label class="field" style="margin-top:0"><span>Nombre grabado en la tarjeta</span>
@@ -641,17 +986,32 @@
       </div>
       <div class="panel">
         <h2 class="label">Tema</h2>
-        <div class="seg" role="group" aria-label="Tema" style="width:100%">${themes}</div>
+        <div class="seg full" role="group" aria-label="Tema">${themes}</div>
         <p class="hint">Pure noir usa negro puro: en pantallas OLED ahorra batería.</p>
       </div>
-      <div class="panel">
-        <h2 class="label">Color de la tarjeta</h2>
-        ${swatches}
-      </div>
-      <div class="panel">
-        <h2 class="label">Serigrafía</h2>
-        <div class="prints">${prints}</div>
-      </div>
+      <div class="panel"><h2 class="label">Color de la tarjeta</h2>${swatches}</div>`;
+  }
+
+  function isStandalone() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
+  }
+  function installHTML() {
+    if (isStandalone()) return '<p class="muted" style="margin:0">Tau ya está instalada en este dispositivo.</p>';
+    const ua = navigator.userAgent;
+    const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    if (installPrompt) return '<button class="btn btn-primary" data-action="install">Instalar Tau</button><p class="hint">Se añade como una app más, con su icono, y funciona sin conexión.</p>';
+    if (ios) return '<p style="margin:0">En iPhone o iPad: abre esta página en <b>Safari</b>, toca <b>Compartir</b> (el cuadrado con la flecha) y elige <b>Añadir a pantalla de inicio</b>.</p>';
+    if (/Android/.test(ua)) return '<p style="margin:0">En Android: abre esta página en <b>Chrome</b>, toca el menú <b>⋮</b> y elige <b>Instalar aplicación</b> (o «Añadir a pantalla de inicio»).</p>';
+    return '<p style="margin:0">En el ordenador: abre esta página en <b>Chrome</b> o <b>Edge</b> y pulsa el icono de instalar a la derecha de la barra de direcciones (o menú → <b>Instalar Tau</b>).</p>';
+  }
+
+  function datosHTML() {
+    const last = state.lastBackup
+      ? new Date(state.lastBackup).toLocaleString('es-ES', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : 'Nunca';
+    const offline = 'serviceWorker' in navigator && navigator.serviceWorker.controller ? 'Disponible sin conexión.' : 'Preparando el modo sin conexión…';
+    return `
+      <div class="panel"><h2 class="label">Instalar la app</h2>${installHTML()}</div>
       <div class="panel">
         <h2 class="label">Copia de seguridad</h2>
         <div class="row-between"><span>Última copia</span><span class="muted num" id="lastBackup">${esc(last)}</span></div>
@@ -660,12 +1020,33 @@
           <button class="btn" data-action="import">Importar copia</button>
         </div>
         <p class="hint">Los datos se guardan solo en este dispositivo y nunca salen de él. Exporta una copia (archivo JSON) para conservarlos o pasarlos a otro móvil. Importar una copia sustituye todos los datos actuales.</p>
+        <p class="warn-hint">La copia no va cifrada: guárdala en un sitio de confianza y no la compartas.</p>
       </div>
       <div class="panel">
-        <h2 class="label">Datos</h2>
+        <h2 class="label">Aviso legal</h2>
+        <div class="legal">
+          <p>Tau es una herramienta personal y orientativa, de uso privado. No es una aplicación oficial ni está vinculada a la Policía Nacional, a la Guardia Civil ni a ningún organismo público.</p>
+          <p>No sustituye al cuadrante oficial ni a los cómputos de horas, vacaciones y permisos de tu unidad. Se ofrece tal cual, sin garantía de ningún tipo.</p>
+          <p>No anotes información operativa ni datos de terceros. Los datos se guardan solo en este dispositivo y la app no se conecta a ningún servidor.</p>
+          <p>Tipografía Plus Jakarta Sans, con licencia SIL Open Font License 1.1.</p>
+        </div>
+      </div>
+      <div class="panel">
+        <h2 class="label">Borrar</h2>
         <button class="btn btn-danger" data-action="wipe">Borrar todos los datos</button>
       </div>
       <div class="about"><span class="logo">Tau</span><br>Versión ${APP_VERSION} · ${offline}</div>`;
+  }
+
+  function renderAjustes() {
+    const tabs = [['turno', 'Turno'], ['apariencia', 'Apariencia'], ['datos', 'Datos']];
+    const body = ajustesTab === 'apariencia' ? aparienciaHTML() : ajustesTab === 'datos' ? datosHTML() : turnoHTML();
+    $('#view-ajustes').innerHTML = `
+      <div class="page-head"><div><p class="kicker">Configuración</p><h1 class="page-title">Ajustes</h1></div></div>
+      <div class="seg full" role="group" aria-label="Apartado de ajustes">
+        ${tabs.map(([id, name]) => `<button data-action="ajustes-tab" data-id="${id}" aria-pressed="${ajustesTab === id}">${name}</button>`).join('')}
+      </div>
+      ${body}`;
   }
 
   function render() {
@@ -675,11 +1056,13 @@
     if (current === 'hoy') renderHoy();
     else if (current === 'mes') renderMes();
     else if (current === 'ano') renderAno();
-    else if (current === 'turno') renderTurno();
+    else if (current === 'dias') renderDias();
+    else if (current === 'coche') renderCoche();
     else renderAjustes();
   }
 
   function show(view, push = true) {
+    if (view === 'turno') { ajustesTab = 'turno'; view = 'ajustes'; }
     if (!VIEWS[view]) view = 'hoy';
     current = view;
     for (const v of Object.keys(VIEWS)) $('#view-' + v).hidden = v !== view;
@@ -714,8 +1097,6 @@
     const sheet = $('#sheet');
     sheet.hidden = false;
     requestAnimationFrame(() => requestAnimationFrame(() => sheet.classList.add('open')));
-    const f = $('#sheetBody [autofocus]') || $('#sheetBody button, #sheetBody input');
-    if (f) setTimeout(() => f.focus({ preventScroll: true }), 50);
   }
   function closeSheet() {
     const sheet = $('#sheet');
@@ -802,20 +1183,27 @@
   function openDaySheet(i) {
     const pTags = patternIds(i).map(tagById).filter(Boolean);
     const ov = overrideOf(i);
+    const cur = idsFor(i);
+    const quick = state.tags.map((tag) => `<button data-action="quick" data-id="${esc(tag.id)}" aria-pressed="${cur.length === 1 && cur[0] === tag.id}">${chip(tag)}${esc(tag.name)}</button>`).join('');
     openSheet(`
       <h2 class="sheet-title" id="sheetTitle">${esc(fmtLongDate(i))}</h2>
       <p class="sheet-sub">Turno fijo: ${pTags.length ? esc(dayName(pTags)) : 'sin turno'}${ov !== undefined ? ` · <strong>Cambiado a ${esc(dayName(ov.map(tagById).filter(Boolean)))}</strong>` : ''}</p>
-      <p class="hint" style="margin-top:12px">Elige una jornada, o dos si ese día trabajas dos (por ejemplo, mañana y noche).</p>
-      ${choicesHTML(idsFor(i).slice())}
+      <h3 class="label" style="margin:16px 0 0">Sustituir por</h3>
+      <div class="quick">${quick}</div>
+      ${ov !== undefined ? '<div class="btn-row" style="margin-top:10px"><button class="btn" data-action="day-reset">Volver al turno fijo</button></div>' : ''}
+      <hr class="sep">
+      <h3 class="label" style="margin:12px 0 0">Doble jornada y nota</h3>
+      <p class="hint" style="margin-top:6px">Elige una jornada, o dos si ese día trabajas dos (por ejemplo, mañana y noche).</p>
+      ${choicesHTML(cur.slice())}
       <p class="error" id="pickError" role="alert"></p>
       <label class="field" style="margin-top:6px"><span>Nota (opcional)</span>
-        <textarea class="input" id="dayNote" maxlength="500" placeholder="Cambio con Martínez, juicio a las 10:00…">${esc(noteOf(i))}</textarea>
+        <textarea class="input" id="dayNote" maxlength="500" placeholder="Cambio con Martínez, curso a las 10:00…">${esc(noteOf(i))}</textarea>
       </label>
+      <p class="warn-hint">No anotes información operativa ni datos de terceros.</p>
       <div class="btn-row">
         <button class="btn btn-primary" data-action="day-save">Guardar</button>
-        ${ov !== undefined ? '<button class="btn" data-action="day-reset">Volver al turno fijo</button>' : ''}
         <button class="btn btn-ghost" data-action="close-sheet">Cerrar</button>
-      </div>`, { type: 'day', idx: i, sel: idsFor(i).slice() });
+      </div>`, { type: 'day', idx: i, sel: cur.slice() });
   }
 
   /** Guarda las jornadas y la nota de un día, con opción de deshacer. */
@@ -1042,7 +1430,12 @@
     const id = el.dataset.id;
     switch (a) {
       case 'nav': closeSheet(); show(el.dataset.view); break;
+      case 'goto-turno': ajustesTab = 'turno'; show('ajustes'); break;
+      case 'ajustes-tab': ajustesTab = id; render(); break;
       case 'day': openDaySheet(idx); break;
+      case 'quick':
+        if (sheetCtx && sheetCtx.type === 'day') saveDay(sheetCtx.idx, [id], noteOf(sheetCtx.idx));
+        break;
       case 'pick': if (sheetCtx && sheetCtx.sel) togglePick(id); break;
       case 'day-save':
         if (sheetCtx && sheetCtx.type === 'day') {
@@ -1066,6 +1459,65 @@
       case 'year-next': yearView++; render(); break;
       case 'year-today': yearView = partsOf(todayIdx()).y; render(); break;
 
+      /* Días especiales */
+      case 'dias-prev': diasYear--; render(); break;
+      case 'dias-next': diasYear++; render(); break;
+      case 'cat-plus': case 'cat-minus': {
+        const u = state.special.used;
+        u[id] = u[id] || {};
+        const cur = u[id][diasYear] || 0;
+        u[id][diasYear] = Math.max(0, Math.min(366, cur + (a === 'cat-plus' ? 1 : -1)));
+        save(); render();
+        break;
+      }
+      case 'cat-new': openCatSheet(null); break;
+      case 'cat-edit': openCatSheet(id); break;
+      case 'cat-delete': {
+        const cat = sheetCtx && catById(sheetCtx.id);
+        if (!cat) break;
+        const ok = await confirmDialog({ title: `¿Borrar «${cat.name}»?`, text: 'Se borra la categoría y lo contado a mano. Las etiquetas y los días del calendario no cambian.', ok: 'Borrar', danger: true });
+        if (!ok) break;
+        state.special.cats = state.special.cats.filter((c) => c.id !== cat.id);
+        delete state.special.used[cat.id];
+        save(); closeSheet(); render(); toast('Categoría borrada');
+        break;
+      }
+      case 'cat-make-tag': {
+        const cat = catById(id);
+        if (!cat || state.tags.some((t) => normName(t.name) === normName(cat.name))) break;
+        const abbr = cat.name.split(/\s+/).filter((w) => w.length > 2).map((w) => w[0].toUpperCase()).join('').slice(0, 3) || cat.name.slice(0, 2).toUpperCase();
+        state.tags.push({ id: uid(), name: cat.name.slice(0, 30), abbr, color: TAG_PALETTE[state.tags.length % TAG_PALETTE.length], start: null, end: null });
+        save(); render(); toast(`Etiqueta «${cat.name}» creada`);
+        break;
+      }
+
+      /* Coche */
+      case 'car-setup': openCarSetup(); break;
+      case 'car-add-person': { const names = carFormNames(); if (names.length < 8) names.push(''); openCarSetup(names); break; }
+      case 'car-del-person': { const names = carFormNames(); names.splice(Number(el.dataset.pos), 1); while (names.length < 2) names.push(''); openCarSetup(names); break; }
+      case 'car-reset': {
+        const ok = await confirmDialog({ title: '¿Borrar el grupo del coche?', text: 'Se borran las personas, la cadencia y las marcas de viajes. El calendario no cambia.', ok: 'Borrar', danger: true });
+        if (ok) { state.car = defaultCar(); save(); closeSheet(); render(); toast('Grupo borrado'); }
+        break;
+      }
+      case 'trip': openTripSheet(idx, 'main'); break;
+      case 'trip-fail': if (sheetCtx) openTripSheet(sheetCtx.idx, 'who'); break;
+      case 'trip-back': if (sheetCtx) openTripSheet(sheetCtx.idx, sheetCtx.step === 'mode' ? 'who' : 'main'); break;
+      case 'trip-who': if (sheetCtx) openTripSheet(sheetCtx.idx, 'mode', id); break;
+      case 'trip-mode':
+        if (sheetCtx && sheetCtx.actual) setCarEvent(sheetCtx.idx, { type: 'fail', actual: sheetCtx.actual, mode: el.dataset.mode === 'auto' ? 'auto' : 'note' });
+        break;
+      case 'trip-skip': if (sheetCtx) setCarEvent(sheetCtx.idx, { type: 'skip' }); break;
+      case 'trip-clear': if (sheetCtx) setCarEvent(sheetCtx.idx, null); break;
+      case 'car-settle': {
+        const key = el.dataset.key;
+        state.car.settled[key] = todayKey();
+        save(); render();
+        toast('Viaje saldado', { label: 'Deshacer', fn: () => { delete state.car.settled[key]; save(); render(); } });
+        break;
+      }
+
+      /* Ciclo */
       case 'cycle-add': if (tagById(id) && state.pattern.cycle.length < 366) { state.pattern.cycle.push([id]); save(); render(); } break;
       case 'cycle-edit': openCycleSheet(Number(el.dataset.pos)); break;
       case 'cycle-save':
@@ -1094,6 +1546,7 @@
         break;
       }
 
+      /* Etiquetas */
       case 'tag-new': openTagSheet(null); break;
       case 'tag-edit': openTagSheet(id); break;
       case 'tag-delete': if (sheetCtx && sheetCtx.id) deleteTag(sheetCtx.id); break;
@@ -1104,16 +1557,23 @@
         break;
       }
 
+      /* Apariencia y datos */
       case 'set-card': state.appearance.card = id; save(); render(); break;
-      case 'set-print': state.appearance.print = id; save(); render(); break;
       case 'set-theme': state.appearance.theme = THEMES.some((t) => t.id === id) ? id : 'dark'; save(); render(); break;
-
+      case 'install':
+        if (installPrompt) {
+          installPrompt.prompt();
+          try { await installPrompt.userChoice; } catch (err) { /* sin respuesta */ }
+          installPrompt = null;
+          render();
+        }
+        break;
       case 'export': exportBackup(); break;
       case 'import': $('#importFile').value = ''; $('#importFile').click(); break;
       case 'wipe': {
         const ok = await confirmDialog({
           title: '¿Borrar todos los datos?',
-          text: 'Se borrarán las etiquetas, el turno fijo, los cambios de día, las notas y la apariencia de este dispositivo. Si no tienes una copia exportada, no podrás recuperarlos.',
+          text: 'Se borrarán las etiquetas, el turno fijo, los cambios de día, las notas, los días especiales, el coche y la apariencia de este dispositivo. Si no tienes una copia exportada, no podrás recuperarlos.',
           ok: 'Borrar todo', danger: true
         });
         if (ok) { state = defaultState(); save(); render(); toast('Datos borrados'); }
@@ -1123,7 +1583,10 @@
   });
 
   document.addEventListener('submit', (e) => {
-    if (e.target.id === 'tagForm') { e.preventDefault(); saveTag(e.target); }
+    const id = e.target.id;
+    if (id === 'tagForm') { e.preventDefault(); saveTag(e.target); }
+    else if (id === 'catForm') { e.preventDefault(); saveCat(e.target); }
+    else if (id === 'carForm') { e.preventDefault(); saveCar(e.target); }
   });
 
   document.addEventListener('input', (e) => {
@@ -1143,6 +1606,8 @@
     if (t.id === 'patternStart') {
       if (isValidKey(t.value)) { state.pattern.start = t.value; save(); render(); }
       else t.value = state.pattern.start;
+    } else if (t.id === 'specialLink') {
+      state.special.link = t.checked; save(); render();
     } else if (t.id === 'importFile' && t.files && t.files[0]) {
       importBackup(t.files[0]);
     } else if (t.closest && t.closest('#tagForm')) {
@@ -1154,6 +1619,22 @@
     if (e.key === 'Escape' && !$('#sheet').hidden && $('#modal').hidden) closeSheet();
   });
 
+  // Evita el zoom por doble toque en iOS (que ignora parte de las reglas del viewport).
+  let lastTouch = 0;
+  document.addEventListener('touchend', (e) => {
+    const now = Date.now();
+    if (now - lastTouch < 350 && !e.target.closest('input, textarea, select')) e.preventDefault();
+    lastTouch = now;
+  }, { passive: false });
+  document.addEventListener('gesturestart', (e) => e.preventDefault());
+
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    installPrompt = e;
+    if (current === 'ajustes') render();
+  });
+  window.addEventListener('appinstalled', () => { installPrompt = null; if (current === 'ajustes') render(); toast('Tau instalada'); });
+
   window.addEventListener('hashchange', () => show(location.hash.slice(1), false));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#modal').hidden && $('#sheet').hidden) render(); });
   // Cambio de día y horas trabajadas: se refresca cada minuto si no hay nada abierto.
@@ -1163,7 +1644,7 @@
 
   /* ================= Arranque ================= */
 
-  save(); // guarda ya el formato 1.1 si venía de la 1.0
+  save(); // guarda ya el formato 1.2 si venía de una versión anterior
   show(location.hash.slice(1) || 'hoy', false);
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
@@ -1177,7 +1658,7 @@
   // Acceso para depuración y pruebas desde la consola.
   window.Tau = {
     get state() { return state; },
-    tagsFor, idsFor, patternIds, minutesInRange, monthMinutes, yearMinutes, shiftMin, nextDayOff, isOffDay,
-    idxOf, keyOfIdx, todayIdx, setDay, saveDay, normalize, CARD_COLORS, PRINTS, THEMES, render, show
+    tagsFor, idsFor, patternIds, minutesInRange, monthMinutes, yearMinutes, shiftMin, nextDayOff, isOffDay, isWorkDay,
+    idxOf, keyOfIdx, todayIdx, setDay, saveDay, normalize, carSim, catUsage, CARD_COLORS, THEMES, render, show, save
   };
 })();
