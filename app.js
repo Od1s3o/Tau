@@ -3,7 +3,7 @@
 'use strict';
 (function () {
 
-  const APP_VERSION = '1.5';
+  const APP_VERSION = '1.5.1';
   const STORE_KEY = 'tau.v1';          // sin PIN: estado en claro
   const STORE_ENC_KEY = 'tau.v1.enc';  // con PIN: estado cifrado (AES-256-GCM); STORE_KEY no se usa entonces
   const SEC_KEY = 'tau.sec';
@@ -95,6 +95,8 @@
   function todayIdx() { return idxOf(todayKey()); }
   function nowAbsMin() { const d = new Date(); return todayIdx() * 1440 + d.getHours() * 60 + d.getMinutes(); }
   function monthStartIdx(y, m) { return Math.round(Date.UTC(y, m, 1) / DAY_MS); }
+  /** Suma k meses a (y, m), devolviendo un mes siempre entre 0 y 11. */
+  function monthAdd(y, m, k) { const mm = m + k; return { y: y + Math.floor(mm / 12), m: ((mm % 12) + 12) % 12 }; }
 
   function isValidKey(k) { return typeof k === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(k) && keyOfIdx(idxOf(k)) === k; }
   function isValidTime(t) { return typeof t === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(t); }
@@ -176,7 +178,11 @@
     return {
       link: true,
       cats: [
-        { id: 'c-vac', name: 'Vacaciones', total: 22, rule: normRule(), adjust: {} },
+        // De fábrica en modo "Trabajo" con el primer y el último día de cada tramo contando doble:
+        // así, al marcar SOLO los días que trabajas de un tramo de vacaciones (sin tocar los libres
+        // de en medio), el gasto ya sale bien — por ejemplo, dos turnos de 2 noches seguidos con
+        // descansos entre medias cuestan 6 días, no 8, aunque solo marques las 4 noches trabajadas.
+        { id: 'c-vac', name: 'Vacaciones', total: 22, rule: normRule({ mode: 'work', firstX2: true, lastX2: true }), adjust: {} },
         { id: 'c-ap',  name: 'Asuntos particulares', total: 6, rule: normRule(), adjust: {} },
         { id: 'c-pn',  name: 'Permiso de Navidad', total: 2, rule: normRule(), adjust: {} }
       ],
@@ -186,7 +192,7 @@
   function defaultCar() { return { people: [], start: null, mode: 'day', block: 2, events: {}, settled: {} }; }
   function defaultHolidays() { return { national: true, thursday: true, easterMonday: false, custom: [] }; }
   function defaultAppearance() {
-    return { theme: 'dark', card: DEFAULT_CARD, name: '', hoyRange: 'week', fontScale: 1, tilt: true, texture: 'none', hoyFull: false, onboarded: false, compare: null };
+    return { theme: 'dark', card: DEFAULT_CARD, name: '', hoyRange: 'week', fontScale: 1, tilt: true, texture: 'none', hoyFull: false, onboarded: false, compare: null, mesesVista: 1 };
   }
   function defaultState() {
     return {
@@ -289,8 +295,19 @@
           const v = Math.round(Number(n) * 2) / 2;
           if (/^\d{4}$/.test(y) && v && Math.abs(v) <= 366) adjust[y] = v;
         }
+        // Migración de una vez (1.5.1): "Vacaciones" venía de fábrica en modo "Natural" sin doblar
+        // extremos, lo que obligaba a marcar también los días libres de en medio para que el gasto
+        // saliera bien. Si es la categoría de fábrica y nadie ha tocado su regla, se actualiza sola
+        // al modo "Trabajo" (ver el nuevo valor por defecto en defaultSpecial). Si alguien la había
+        // puesto así a propósito, puede volver a elegir "Natural" en Ajustes → Turno → Vacaciones.
+        const reglaSinTocar = isObj(c.rule) ? c.rule : {};
+        const esReglaDeFabricaAntigua = (reglaSinTocar.mode || 'natural') === 'natural'
+          && !reglaSinTocar.firstX2 && !reglaSinTocar.lastX2 && (reglaSinTocar.perDay === undefined || reglaSinTocar.perDay === 1);
+        const rule = c.id === 'c-vac' && esReglaDeFabricaAntigua
+          ? normRule({ mode: 'work', firstX2: true, lastX2: true })
+          : normRule(c.rule);
         cats.push({ id: c.id.slice(0, 40), name: cleanText(c.name, 40) || 'Sin nombre', total: Math.max(0, Math.min(366, Math.round(Number(c.total) || 0))),
-                    rule: normRule(c.rule), adjust });
+                    rule, adjust });
         cids.add(c.id);
         if (cats.length >= 30) break;
       }
@@ -334,6 +351,7 @@
       card: CARD_COLORS.some((c) => c.id === a.card) ? a.card : DEFAULT_CARD,
       name: typeof a.name === 'string' ? a.name.slice(0, 28) : '',
       hoyRange: a.hoyRange === 'month' ? 'month' : 'week',
+      mesesVista: [1, 2, 3].includes(a.mesesVista) ? a.mesesVista : 1,
       fontScale: [1, 1.12, 1.25].includes(a.fontScale) ? a.fontScale : 1,
       tilt: a.tilt !== false,
       texture: ['none', 'topo', 'relief', 'guilloche', 'sonar', 'stars'].includes(a.texture) ? a.texture : 'none',
@@ -985,10 +1003,12 @@
 
   function renderMes() {
     const { y, m } = monthView;
-    const first = monthStartIdx(y, m), next = monthStartIdx(y, m + 1);
+    const n = state.appearance.mesesVista || 1;
+    const last = monthAdd(y, m, n - 1);
+    const first = monthStartIdx(y, m), next = monthStartIdx(last.y, last.m + 1);
     let changes = 0, notes = 0;
     for (let i = first; i < next; i++) { if (overrideOf(i) !== undefined) changes++; if (noteOf(i)) notes++; }
-    const st = monthStats(y, m);
+    const st = stats(first, next);
     const cmpId = state.appearance.compare;
     const cmp = cmpId ? sharedById(cmpId) : null;
     let compareHTML = '';
@@ -1002,15 +1022,27 @@
           const ot = sharedTags(cmp, i);
           if (isOffDay(i) && ot.length && ot.every((x) => !hasSchedule(x))) days.push(partsOf(i).d);
         }
-        together = `<p class="hint">Libres los dos: ${days.length ? `<b class="num">${days.length}</b> ${days.length === 1 ? 'día' : 'días'} (${days.join(', ')})` : 'ningún día este mes'}. La fila pequeña de cada día es el turno de ${esc(cmp.name)}.</p>`;
+        together = `<p class="hint">Libres los dos: ${days.length ? `<b class="num">${days.length}</b> ${days.length === 1 ? 'día' : 'días'} (${days.join(', ')})` : 'ningún día en este periodo'}. La fila pequeña de cada día es el turno de ${esc(cmp.name)}.</p>`;
       }
       compareHTML = `<div class="panel"><h2 class="label">Comparar con</h2><div class="seg seg-wrap" role="group" aria-label="Comparar con">${opts}</div>${together}</div>`;
     }
+    const titleHTML = n === 1
+      ? `${MONTHS[m]} <button class="year-link num" data-action="goto-year" data-y="${y}" aria-label="Ver el año ${y}">${y}</button>`
+      : last.y === y
+        ? `${MONTHS[m]} – ${MONTHS[last.m]} <button class="year-link num" data-action="goto-year" data-y="${y}" aria-label="Ver el año ${y}">${y}</button>`
+        : `${MONTHS[m]} <span class="num">${y}</span> – ${MONTHS[last.m]} <button class="year-link num" data-action="goto-year" data-y="${last.y}" aria-label="Ver el año ${last.y}">${last.y}</button>`;
+    let grids = '';
+    for (let k = 0; k < n; k++) {
+      const mm = monthAdd(y, m, k);
+      grids += n > 1 ? `<h3 class="sub-label">${cap(MONTHS[mm.m])}${mm.y !== y ? ` ${mm.y}` : ''}</h3>` : '';
+      grids += monthGridHTML(mm.y, mm.m, { compare: cmp && cmp.id, anim: true });
+    }
+    const notesLabel = n === 1 ? `Notas de ${MONTHS[m]}` : `Notas de ${MONTHS[m]} a ${MONTHS[last.m]}`;
     $('#view-mes').innerHTML = `
       <div class="page-head">
         <div>
           <p class="kicker">Mes</p>
-          <h1 class="page-title">${MONTHS[m]} <button class="year-link num" data-action="goto-year" data-y="${y}" aria-label="Ver el año ${y}">${y}</button></h1>
+          <h1 class="page-title">${titleHTML}</h1>
         </div>
         <div class="nav-btns">
           <button class="btn" data-action="month-today">Hoy</button>
@@ -1018,24 +1050,32 @@
           <button class="btn btn-icon" data-action="month-next" aria-label="Mes siguiente">${ARROW_R}</button>
         </div>
       </div>
-      <div class="swipe-area">${monthGridHTML(y, m, { compare: cmp && cmp.id, anim: true })}</div>
+      <div class="row-between" style="margin-bottom:10px">
+        <span class="muted small">Ver de una vez</span>
+        <div class="seg" role="group" aria-label="Ver uno, dos o tres meses seguidos">
+          <button data-action="mes-range" data-n="1" aria-pressed="${n === 1}">1 mes</button>
+          <button data-action="mes-range" data-n="2" aria-pressed="${n === 2}">2 meses</button>
+          <button data-action="mes-range" data-n="3" aria-pressed="${n === 3}">3 meses</button>
+        </div>
+      </div>
+      <div class="swipe-area">${grids}</div>
       <div class="btn-row">
         <button class="btn" data-action="fill-open">Rellenar varios días</button>
         <button class="btn" data-action="print-month">Imprimir o PDF</button>
       </div>
       ${compareHTML}
-      ${notesListHTML(first, next, `Notas de ${MONTHS[m]}`)}
+      ${notesListHTML(first, next, notesLabel)}
       <div class="panel">
         <div class="kv">
           <div class="kv-item"><div class="k">Previstas</div><div class="v num">${durHTML(st.total)}</div></div>
           <div class="kv-item"><div class="k">Trabajadas</div><div class="v num">${durHTML(st.worked)}</div></div>
           <div class="kv-item"><div class="k">Horas extra</div><div class="v num">${durHTML(st.extra)}</div></div>
         </div>
-        <p class="hint">${changes} ${changes === 1 ? 'día cambiado' : 'días cambiados'} · ${notes} ${notes === 1 ? 'nota' : 'notas'}. Las horas extra están incluidas en las previstas.</p>
+        <p class="hint">${changes} ${changes === 1 ? 'día cambiado' : 'días cambiados'} · ${notes} ${notes === 1 ? 'nota' : 'notas'}${n > 1 ? ' en todo el periodo mostrado' : ''}. Las horas extra están incluidas en las previstas.</p>
       </div>
       <div class="panel"><h2 class="label">Turnicidad y nocturnidad</h2>${turnicidadHTML(st)}</div>
       <div class="panel"><h2 class="label">Leyenda</h2>${legendHTML(first, next)}</div>
-      <p class="hint">Toca un día para cambiarlo. Desliza a los lados para cambiar de mes. Punto: cambio · raya: nota · punto rojo: horas extra o cambio con compañero · número en rojo: festivo.</p>`;
+      <p class="hint">Toca un día para cambiarlo. Desliza a los lados para avanzar un mes${n > 1 ? ' (el grupo entero se desplaza)' : ''}. Punto: cambio · raya: nota · punto rojo: horas extra o cambio con compañero · número en rojo: festivo.</p>`;
   }
 
   function miniMonthHTML(y, m) {
@@ -2520,6 +2560,7 @@
       case 'focus-close': closeFocus(); break;
 
       case 'hoy-range': state.appearance.hoyRange = id === 'month' ? 'month' : 'week'; save(); render(); break;
+      case 'mes-range': state.appearance.mesesVista = [1, 2, 3].includes(Number(el.dataset.n)) ? Number(el.dataset.n) : 1; save(); render(); break;
       case 'backup-snooze': state.backupSnooze = new Date().toISOString(); save(); render(); break;
 
       case 'month-prev': monthView = monthView.m === 0 ? { y: monthView.y - 1, m: 11 } : { y: monthView.y, m: monthView.m - 1 }; slideDir = 'r'; render(); break;
