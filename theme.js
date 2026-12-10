@@ -8,5 +8,5 @@ try {
 } catch (e) { /* sin datos guardados */ }
 try {
   var sec = JSON.parse(localStorage.getItem('tau.sec'));
-  if (sec && sec.hash) document.documentElement.classList.add('locked');
+  if (sec && sec.salt) document.documentElement.classList.add('locked');
 } catch (e) { /* sin PIN */ }

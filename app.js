@@ -3,8 +3,9 @@
 'use strict';
 (function () {
 
-  const APP_VERSION = '1.4';
-  const STORE_KEY = 'tau.v1';
+  const APP_VERSION = '1.5';
+  const STORE_KEY = 'tau.v1';          // sin PIN: estado en claro
+  const STORE_ENC_KEY = 'tau.v1.enc';  // con PIN: estado cifrado (AES-256-GCM); STORE_KEY no se usa entonces
   const SEC_KEY = 'tau.sec';
   const SCHEMA = 4;
   const DAY_MS = 86400000;
@@ -378,19 +379,40 @@
     };
   }
 
-  function load() {
+  function loadPlain() {
     try {
       const raw = localStorage.getItem(STORE_KEY);
       if (raw) { const s = normalize(JSON.parse(raw)); if (s) return s; }
     } catch (e) { /* datos dañados */ }
     return defaultState();
   }
-  let state = load();
+  // Con PIN activo, los datos reales NO se cargan en memoria hasta introducirlo correctamente
+  // (ver "Arranque", al final del archivo): hasta entonces `state` es solo un valor de relleno.
+  let state = loadSec() ? defaultState() : loadPlain();
+  let bootPending = true;
 
+  let saveQueue = Promise.resolve();
   function save() {
     holidayCache = {};
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); return true; }
-    catch (e) { toast('No se han podido guardar los datos en este dispositivo.'); return false; }
+    const sec = loadSec();
+    if (sec && claveCripto) {
+      // Con PIN: se cifra con la clave ya derivada (no hace falta volver a pedirlo) y no queda nada en claro.
+      const copia = JSON.parse(JSON.stringify(state));
+      saveQueue = saveQueue.then(async () => {
+        try {
+          const paquete = await cifrarEstado(copia, claveCripto);
+          localStorage.setItem(STORE_ENC_KEY, JSON.stringify(paquete));
+          localStorage.removeItem(STORE_KEY);
+        } catch (e) { toast('No se han podido guardar los datos en este dispositivo.'); }
+      });
+      if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+      return true;
+    }
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(state));
+      localStorage.removeItem(STORE_ENC_KEY);
+      return true;
+    } catch (e) { toast('No se han podido guardar los datos en este dispositivo.'); return false; }
   }
 
   /* ================= Cálculo de turnos ================= */
@@ -1561,7 +1583,7 @@
         <h2 class="label">Bloqueo con PIN</h2>
         ${sec ? `<p style="margin:0">Activado. Se bloquea ${lockTxt}.</p>
           <div class="btn-row"><button class="btn" data-action="pin-setup">Cambiar</button><button class="btn btn-ghost" data-action="pin-off">Quitar el PIN</button></div>`
-              : `<p style="margin:0">Pide un PIN de 4 a 6 cifras para abrir Tau.</p><div class="btn-row"><button class="btn" data-action="pin-setup">Activar PIN</button></div>`}
+              : `<p style="margin:0">Pide un PIN de 6 cifras para abrir Tau y cifra los datos guardados con él.</p><div class="btn-row"><button class="btn" data-action="pin-setup">Activar PIN</button></div>`}
         <p class="hint">El PIN impide que otra persona vea tu calendario con el móvil desbloqueado. Si lo olvidas, la única salida es borrar los datos de Tau, así que ten una copia exportada.</p>
       </div>
       <div class="panel">
@@ -2084,20 +2106,43 @@
     return JSON.parse(dec.decode(pt));
   }
 
-  /* ================= PIN ================= */
+  /* ================= PIN: cifra los datos guardados, no solo la pantalla ================= */
 
+  let claveCripto = null; // clave AES-GCM derivada del PIN, solo en memoria mientras la app está desbloqueada
+  const ITER_PIN = 600000; // vueltas de PBKDF2 (recomendación OWASP para SHA-256; igual que en la copia de seguridad)
+
+  async function derivarClavePin(pin, salt, iteraciones = ITER_PIN) {
+    const base = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iteraciones }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  }
+  async function cifrarEstado(obj, key) {
+    const iv = randomBytes(12); // nuevo en cada guardado: repetir un IV con la misma clave rompe AES-GCM
+    const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(obj)));
+    return { iv: b64(iv), data: b64(ct) };
+  }
+  async function descifrarEstado(paquete, key) {
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(paquete.iv) }, key, unb64(paquete.data));
+    return JSON.parse(dec.decode(pt));
+  }
   function loadSec() {
     try {
       const s = JSON.parse(localStorage.getItem(SEC_KEY));
-      return s && s.hash && s.salt ? s : null;
+      return s && s.salt && s.iter ? s : null;
     } catch (e) { return null; }
   }
-  async function pinHash(pin, saltB64, iter) { return b64(await pbkdf2Bits(pin, unb64(saltB64), iter)); }
-  async function checkPin(pin) {
+  /** Prueba un PIN contra los datos cifrados guardados. Si acierta, devuelve la clave y los datos ya en claro. */
+  async function unlockWithPin(pin) {
     const sec = loadSec();
-    if (!sec) return true;
-    return (await pinHash(pin, sec.salt, sec.iter)) === sec.hash;
+    if (!sec) return null;
+    try {
+      const key = await derivarClavePin(pin, unb64(sec.salt), sec.iter);
+      const raw = localStorage.getItem(STORE_ENC_KEY);
+      if (!raw) return null;
+      const datos = normalize(await descifrarEstado(JSON.parse(raw), key));
+      return datos ? { key, data: datos } : null;
+    } catch (e) { return null; } // PIN incorrecto o datos dañados: el descifrado falla (autenticación de AES-GCM)
   }
+  async function checkPin(pin) { return !!(await unlockWithPin(pin)); }
 
   let lock = { on: false, entry: '', fails: 0, until: 0 };
   let hiddenAt = null;
@@ -2106,6 +2151,11 @@
     if (!sec) { unlock(); return; }
     lock.on = true; lock.entry = '';
     closeSheet(); closeFocus();
+    // Se descarta de la memoria todo lo que hubiera cargado: hasta que no se introduzca
+    // el PIN correcto, no hay datos reales ni en `state` ni en la pantalla.
+    state = defaultState(); claveCripto = null;
+    document.querySelectorAll('#main .view').forEach((v) => { v.innerHTML = ''; });
+    $('#printArea').innerHTML = '';
     document.documentElement.classList.add('locked');
     $('#lock').hidden = false;
     renderLock();
@@ -2117,7 +2167,7 @@
   }
   function renderLock(msg) {
     const sec = loadSec();
-    const len = sec ? sec.len : 4;
+    const len = sec && sec.len ? sec.len : 6;
     const wait = Math.max(0, Math.ceil((lock.until - Date.now()) / 1000));
     const dots = Array.from({ length: len }, (_, k) => `<i class="${k < lock.entry.length ? 'on' : ''}"></i>`).join('');
     const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'].map((d) => d === '' ? '<span></span>'
@@ -2139,8 +2189,13 @@
     lock.entry += d;
     renderLock();
     if (lock.entry.length === sec.len) {
-      const ok = await checkPin(lock.entry);
-      if (ok) { unlock(); render(); return; }
+      const resultado = await unlockWithPin(lock.entry);
+      if (resultado) {
+        state = resultado.data; claveCripto = resultado.key;
+        unlock();
+        if (bootPending) bootUnlocked(); else render();
+        return;
+      }
       lock.fails++;
       lock.entry = '';
       if (lock.fails % 5 === 0) {
@@ -2159,8 +2214,8 @@
       <h2 class="sheet-title" id="sheetTitle">${sec ? 'Cambiar el PIN' : 'Activar PIN'}</h2>
       <form id="pinForm" novalidate>
         ${sec ? '<label class="field"><span>PIN actual</span><input class="input num" name="old" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>' : ''}
-        <label class="field"><span>PIN nuevo (4 a 6 cifras)</span><input class="input num" name="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
-        <label class="field"><span>Repite el PIN</span><input class="input num" name="pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="off"></label>
+        <label class="field"><span>PIN nuevo (6 cifras)</span><input class="input num" name="pin" type="password" inputmode="numeric" minlength="6" maxlength="6" autocomplete="off"></label>
+        <label class="field"><span>Repite el PIN</span><input class="input num" name="pin2" type="password" inputmode="numeric" minlength="6" maxlength="6" autocomplete="off"></label>
         <label class="field"><span>Bloquear</span><select class="input" name="after">
           <option value="0" ${!sec || sec.lockAfter === 0 ? 'selected' : ''}>Cada vez que salgo de la app</option>
           <option value="60" ${sec && sec.lockAfter === 60 ? 'selected' : ''}>Tras 1 minuto fuera</option>
@@ -2176,11 +2231,19 @@
     const sec = loadSec();
     if (sec && !(await checkPin(form.old.value))) { err.textContent = 'El PIN actual no es correcto.'; return; }
     const pin = form.pin.value;
-    if (!/^\d{4,6}$/.test(pin)) { err.textContent = 'El PIN debe tener de 4 a 6 cifras.'; return; }
+    if (!/^\d{6}$/.test(pin)) { err.textContent = 'El PIN debe tener 6 cifras.'; return; }
     if (pin !== form.pin2.value) { err.textContent = 'Los dos PIN no coinciden.'; return; }
-    const salt = b64(randomBytes(16)), iter = 150000;
-    const hash = await pinHash(pin, salt, iter);
-    localStorage.setItem(SEC_KEY, JSON.stringify({ salt, iter, hash, len: pin.length, lockAfter: Number(form.after.value) || 0 }));
+    const salt = randomBytes(16);
+    const key = await derivarClavePin(pin, salt, ITER_PIN);
+    try {
+      // Se cifran ya los datos actuales con la clave nueva antes de activar el PIN: nunca queda
+      // un momento en que el PIN esté puesto pero los datos sigan en claro en el disco.
+      const paquete = await cifrarEstado(state, key);
+      localStorage.setItem(STORE_ENC_KEY, JSON.stringify(paquete));
+      localStorage.setItem(SEC_KEY, JSON.stringify({ salt: b64(salt), iter: ITER_PIN, len: 6, lockAfter: Number(form.after.value) || 0 }));
+      localStorage.removeItem(STORE_KEY);
+      claveCripto = key;
+    } catch (e) { err.textContent = 'No se ha podido activar el cifrado en este dispositivo.'; return; }
     closeSheet(); render(); toast('PIN guardado');
   }
   function openPinOffSheet() {
@@ -2650,7 +2713,10 @@
       case 'pin-del': lock.entry = lock.entry.slice(0, -1); renderLock(); break;
       case 'pin-forgot': {
         const ok = await confirmDialog({ title: '¿Borrar Tau para quitar el PIN?', text: 'Sin el PIN no se puede entrar. La única salida es borrar todos los datos de Tau de este dispositivo; después podrás importar tu última copia. Esta acción no se puede deshacer.', ok: 'Borrar todo', danger: true });
-        if (ok) { localStorage.removeItem(SEC_KEY); state = defaultState(); save(); unlock(); show('hoy'); maybeWelcome(); toast('Datos borrados'); }
+        if (ok) {
+          localStorage.removeItem(SEC_KEY); localStorage.removeItem(STORE_ENC_KEY);
+          state = defaultState(); claveCripto = null; save(); unlock(); show('hoy'); maybeWelcome(); toast('Datos borrados');
+        }
         break;
       }
       case 'wipe': {
@@ -2659,7 +2725,10 @@
           text: 'Se borrarán las etiquetas, el turno fijo, los cambios de día, las notas, las horas extra, los días especiales, los festivos propios, el coche, los turnos recibidos, la apariencia y el PIN de este dispositivo. Si no tienes una copia exportada, no podrás recuperarlos.',
           ok: 'Borrar todo', danger: true
         });
-        if (ok) { localStorage.removeItem(SEC_KEY); state = defaultState(); save(); render(); toast('Datos borrados'); maybeWelcome(); }
+        if (ok) {
+          localStorage.removeItem(SEC_KEY); localStorage.removeItem(STORE_ENC_KEY);
+          state = defaultState(); claveCripto = null; save(); render(); toast('Datos borrados'); maybeWelcome();
+        }
         break;
       }
 
@@ -2684,7 +2753,11 @@
     if (f.id === 'pinOffForm') {
       e.preventDefault();
       if (!(await checkPin(f.old.value))) { $('#pinError').textContent = 'El PIN no es correcto.'; return; }
-      localStorage.removeItem(SEC_KEY); closeSheet(); render(); toast('PIN quitado');
+      // Sin PIN, los datos vuelven a guardarse en claro (igual que si nunca se hubiera activado).
+      try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) { /* se reintentará con el siguiente guardado */ }
+      localStorage.removeItem(STORE_ENC_KEY); localStorage.removeItem(SEC_KEY);
+      claveCripto = null;
+      closeSheet(); render(); toast('PIN quitado');
       return;
     }
     if (f.id === 'decryptForm') {
@@ -2800,7 +2873,20 @@
     if (!$('#focus').hidden) { renderFocus(); return; }
     if ($('#sheet').hidden && $('#modal').hidden && (current === 'hoy' || current === 'mes')) render();
   }, 60000);
-  window.addEventListener('storage', (e) => { if (e.key === STORE_KEY) { state = load(); render(); } });
+  window.addEventListener('storage', (e) => {
+    if (lock.on) return; // bloqueada: no se toca `state` sin pasar por el PIN
+    if (e.key === STORE_KEY && !loadSec()) { state = loadPlain(); render(); }
+    else if (e.key === STORE_ENC_KEY && claveCripto) {
+      (async () => {
+        try {
+          const raw = localStorage.getItem(STORE_ENC_KEY);
+          const paquete = raw ? JSON.parse(raw) : null;
+          const datos = paquete ? normalize(await descifrarEstado(paquete, claveCripto)) : null;
+          if (datos) { state = datos; render(); }
+        } catch (e) { /* lo escrito en la otra pestaña usaba otra clave: se ignora aquí */ }
+      })();
+    }
+  });
   window.addEventListener('afterprint', () => { $('#printArea').innerHTML = ''; });
 
   /* ================= Actualizaciones ================= */
@@ -2867,11 +2953,23 @@
 
   /* ================= Arranque ================= */
 
-  save(); // guarda ya el formato 1.3 si venía de una versión anterior
-  show(location.hash.slice(1) || 'hoy', false);
-  if (loadSec()) showLock(); else document.documentElement.classList.remove('locked');
-  maybeWelcome();
-  if (state.appearance.onboarded && state.appearance.hoyFull && current === 'hoy' && !lock.on) openFocus();
+  // Se ejecuta la primera vez que hay datos reales en memoria: recién abierta la app (sin PIN)
+  // o justo después de introducir el PIN correcto.
+  function bootUnlocked() {
+    bootPending = false; // a partir de aquí, un bloqueo posterior ya no es el arranque, sino un "volver a entrar"
+    save(); // guarda ya el formato 1.3 si venía de una versión anterior (cifrado, si hay PIN)
+    show(location.hash.slice(1) || 'hoy', false);
+    maybeWelcome();
+    if (state.appearance.onboarded && state.appearance.hoyFull && current === 'hoy' && !lock.on) openFocus();
+  }
+
+  if (loadSec()) {
+    // Con PIN: no se carga ni se pinta nada real hasta que se introduce correctamente (ver showLock/pinDigit).
+    showLock();
+  } else {
+    document.documentElement.classList.remove('locked');
+    bootUnlocked();
+  }
 
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     window.addEventListener('load', () => {
@@ -2895,10 +2993,7 @@
   }
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
-  window.Tau = {
-    get state() { return state; },
-    tagsFor, idsFor, patternIds, minutesInRange, stats, monthStats, yearStats, shiftMin, nextDayOff, isOffDay, isWorkDay,
-    idxOf, keyOfIdx, todayIdx, setDay, saveDay, normalize, carSim, catUsage, rulePreview, holidayOf, holidaysOfYear, easter, swapBalances,
-    encryptPayload, decryptPayload, checkPin, loadSec, showLock, render, show, save, CARD_COLORS, THEMES, TAG_PALETTE
-  };
+  // (Antes había aquí un `window.Tau = {...}` que dejaba leer `state` —tus datos, en claro— desde
+  // la consola del navegador en cualquier momento, incluso con la app bloqueada. Se ha quitado:
+  // nada de lo de dentro de esta función se expone fuera de ella.)
 })();
