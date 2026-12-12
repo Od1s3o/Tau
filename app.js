@@ -3,7 +3,7 @@
 'use strict';
 (function () {
 
-  const APP_VERSION = '1.5.1';
+  const APP_VERSION = '2.0';
   const STORE_KEY = 'tau.v1';          // sin PIN: estado en claro
   const STORE_ENC_KEY = 'tau.v1.enc';  // con PIN: estado cifrado (AES-256-GCM); STORE_KEY no se usa entonces
   const SEC_KEY = 'tau.sec';
@@ -205,6 +205,7 @@
       car: defaultCar(),
       shared: [],
       appearance: defaultAppearance(),
+      countdowns: [], // 2.0: cuentas atrás propias { id, name, date }
       lastBackup: null,
       backupSnooze: null
     };
@@ -362,7 +363,11 @@
       colorUndo: normColorUndo(a.colorUndo, tags)
     };
     const okDate = (v) => typeof v === 'string' && !isNaN(Date.parse(v)) ? v : null;
-    return { schema: SCHEMA, tags, pattern, overrides, notes, extras, swaps, holidays, special, car, shared, appearance,
+    // 2.0: cuentas atrás propias (las que ya pasaron hace más de un mes se limpian solas)
+    const countdowns = (Array.isArray(raw.countdowns) ? raw.countdowns : [])
+      .filter((c) => isObj(c) && isValidKey(c.date) && cleanText(c.name, 30) && idxOf(c.date) >= todayIdx() - 31).slice(0, 12)
+      .map((c) => ({ id: typeof c.id === 'string' && c.id ? c.id.slice(0, 40) : uid(), name: cleanText(c.name, 30), date: c.date }));
+    return { schema: SCHEMA, tags, pattern, overrides, notes, extras, swaps, holidays, special, car, shared, appearance, countdowns,
              lastBackup: okDate(raw.lastBackup), backupSnooze: okDate(raw.backupSnooze) };
   }
   function normColorUndo(u, tags) {
@@ -525,6 +530,151 @@
   function nextDayOff(from) {
     for (let i = from + 1; i <= from + 400; i++) if (isOffDay(i)) return i;
     return null;
+  }
+
+  /* ================= 2.0 · ¿Cuándo libramos juntos? ================= */
+  // Un día «libre» es el que tiene etiquetas y ninguna con horario (Libre, Vacaciones, Baja…), igual que «Próximo libre».
+  function sharedOffDay(sp, i) { const t = sharedTags(sp, i); return t.length > 0 && t.every((x) => !hasSchedule(x)); }
+  let juntosCon = null; // id de la persona elegida, o 'all' (todas a la vez)
+  function juntosIds() {
+    if (!state.shared.length) return [];
+    if (juntosCon === 'all' && state.shared.length > 1) return state.shared.map((s) => s.id);
+    if (!sharedById(juntosCon)) juntosCon = state.shared[0].id;
+    return [juntosCon];
+  }
+  /** Días libres en común desde `from` (incluido) durante `days` días, como mucho `max`. */
+  function commonOffDays(ids, from, days, max) {
+    const out = [];
+    const people = ids.map(sharedById).filter(Boolean);
+    if (!people.length) return out;
+    for (let i = from; i < from + days && out.length < max; i++) {
+      if (isOffDay(i) && people.every((sp) => sharedOffDay(sp, i))) out.push(i);
+    }
+    return out;
+  }
+  const juntosNombres = (ids) => {
+    const n = ids.map((id) => (sharedById(id) || {}).name).filter(Boolean);
+    return n.length > 1 ? `${n.slice(0, -1).join(', ')} y ${n[n.length - 1]}` : n[0] || '';
+  };
+  function juntoRowHTML(i, ids) {
+    const t = todayIdx(), p = partsOf(i), d = i - t;
+    const finde = p.wd >= 5;
+    const otros = ids.map(sharedById).filter(Boolean).map((sp) => chips(sharedTags(sp, i))).join('');
+    return `<button class="junto" data-action="day" data-idx="${i}">
+      <span class="j-d"><span>${WD_SHORT[p.wd]}</span><b class="num">${p.d}</b><span>${MONTHS_SHORT[p.m]}</span></span>
+      <span class="j-chips">${chips(tagsFor(i))}<i aria-hidden="true">+</i>${otros}</span>
+      <span class="j-cuando"><span>${d === 0 ? 'Hoy' : d === 1 ? 'Mañana' : `En <span class="num">${d}</span> días`}</span>${finde ? '<em>Finde</em>' : ''}${holidayOf(i) ? '<em>Festivo</em>' : ''}</span>
+    </button>`;
+  }
+  function juntosHTML() {
+    if (!state.shared.length) {
+      return `<div class="panel"><h2 class="label">¿Cuándo libramos juntos?</h2>
+        <p class="small muted" style="margin:0">Pide a un compañero o a tu familia que te envíe su turno desde su Tau (Ajustes → Datos → «Compartir mi turno») y añádelo en Ajustes → Datos → «Añadir turno recibido». Aquí verás los días que libráis a la vez.</p></div>`;
+    }
+    const ids = juntosIds();
+    const t = todayIdx();
+    const dias = commonOffDays(ids, t, 180, 5);
+    // Con quién: cada turno recibido y, si hay varios, «Todos» (días que libráis todos a la vez)
+    const sel = `<div class="seg seg-scroll" role="group" aria-label="Con quién">${state.shared.map((s) => `<button data-action="juntos-con" data-id="${esc(s.id)}" aria-pressed="${ids.length === 1 && ids[0] === s.id}">${esc(s.name)}</button>`).join('')}${state.shared.length > 1 ? `<button data-action="juntos-con" data-id="all" aria-pressed="${ids.length > 1}">Todos</button>` : ''}</div>`;
+    const findes = commonOffDays(ids, t, 180, 400).filter((i) => partsOf(i).wd >= 5).length;
+    return `<div class="panel">
+      <div class="row-between" style="margin-bottom:10px"><h2 class="label" style="margin:0">¿Cuándo libramos juntos?</h2></div>
+      ${sel}
+      ${dias.length ? `<div class="juntos">${dias.map((i) => juntoRowHTML(i, ids)).join('')}</div>
+        <div class="row-between" style="margin-top:10px"><span class="small muted">${findes ? `<span class="num">${findes}</span> ${findes === 1 ? 'día de fin de semana' : 'días de fin de semana'} juntos en 6 meses` : 'Ningún fin de semana juntos en 6 meses'}</span>
+        <button class="btn btn-ghost" data-action="juntos-mas" style="min-height:30px;padding:0 4px;color:var(--accent)">Ver más</button></div>`
+        : `<p class="small muted" style="margin:8px 0 0">No coincidís en ningún día libre en los próximos 6 meses${ids.length > 1 ? ' (todos a la vez)' : ''}.</p>`}
+    </div>`;
+  }
+  function openJuntosSheet() {
+    const ids = juntosIds();
+    const t = todayIdx();
+    const dias = commonOffDays(ids, t, 366, 120);
+    let mes = -1, html = '';
+    for (const i of dias) {
+      const p = partsOf(i);
+      if (p.m !== mes) { mes = p.m; html += `<h3 class="label" style="margin:16px 0 6px">${esc(cap(MONTHS[p.m]))} <span class="num">${p.y}</span></h3>`; }
+      html += juntoRowHTML(i, ids);
+    }
+    openSheet(`
+      <h2 class="sheet-title" id="sheetTitle">Libres con ${esc(juntosNombres(ids))}</h2>
+      <p class="sheet-sub">Los próximos 12 meses · <span class="num">${dias.length}</span> ${dias.length === 1 ? 'día' : 'días'}. Toca uno para verlo o cambiarlo.</p>
+      <div class="juntos">${html || '<p class="muted small">No coincidís en ningún día libre.</p>'}</div>
+      <div class="btn-row"><button type="button" class="btn" data-action="close-sheet">Cerrar</button></div>`, { type: 'juntos' });
+  }
+
+  /* ================= 2.0 · Cuenta atrás ================= */
+  /** Lo que se cuenta en Hoy: turnos que te quedan para librar, tus próximos días especiales (vacaciones…) y tus fechas. */
+  function countdownItems() {
+    const t = todayIdx(), items = [];
+    const hayTurno = state.pattern.cycle.length > 0 || Object.keys(state.overrides).length > 0;
+    if (hayTurno && !isOffDay(t)) {
+      const off = nextDayOff(t);
+      if (off !== null) {
+        let n = 0;
+        for (let i = t; i < off; i++) {
+          if (!isWorkDay(i)) continue;
+          if (i === t && minutesInRange(nowAbsMin(), (t + 1) * 1440) === 0) continue; // el turno de hoy ya terminó
+          n++;
+        }
+        if (n > 0) items.push({ kind: 'turnos', n, name: n === 1 ? 'turno para librar' : 'turnos para librar', sub: `Libras el ${fmtShort(off)}` });
+      }
+    }
+    for (const cat of state.special.cats) {
+      const tag = linkedTag(cat);
+      if (!tag) continue;
+      const tiene = (i) => tagsFor(i).some((x) => x.id === tag.id);
+      if (tiene(t)) { items.push({ kind: 'auto', n: 0, name: cat.name, sub: 'Estás en ello' }); continue; }
+      for (let i = t + 1; i <= t + 366; i++) if (tiene(i)) { items.push({ kind: 'auto', n: i - t, name: cat.name, sub: cap(fmtShort(i)) }); break; }
+    }
+    for (const c of state.countdowns) {
+      const d = idxOf(c.date) - t;
+      if (d >= 0) items.push({ kind: 'own', id: c.id, n: d, name: c.name, sub: cap(fmtShort(idxOf(c.date))) });
+    }
+    return items.sort((a, b) => (a.kind === 'turnos' ? -1 : b.kind === 'turnos' ? 1 : a.n - b.n));
+  }
+  function countdownHTML() {
+    const items = countdownItems();
+    const cell = (it) => {
+      const unidad = it.kind === 'turnos' ? '' : it.n === 1 ? 'día' : 'días';
+      const num = it.n === 0 && it.kind !== 'turnos' ? '<b class="cd-n">Hoy</b>' : `<b class="cd-n num">${it.n}</b>${unidad ? `<small>${unidad}</small>` : ''}`;
+      const attrs = it.kind === 'own' ? `data-action="cd-edit" data-id="${esc(it.id)}"` : it.kind === 'auto' ? 'data-action="nav" data-view="dias"' : '';
+      return `<${attrs ? 'button' : 'div'} class="cd${it.kind === 'turnos' ? ' cd-turnos' : ''}" ${attrs}>
+        <span class="cd-num">${num}</span><span class="cd-name">${esc(it.name)}</span><span class="cd-sub">${esc(it.sub)}</span></${attrs ? 'button' : 'div'}>`;
+    };
+    return `<div class="panel">
+      <div class="row-between" style="margin-bottom:10px"><h2 class="label" style="margin:0">Cuenta atrás</h2>
+        <button class="btn btn-ghost" data-action="cd-new" style="min-height:30px;padding:0 4px;color:var(--accent)">Añadir fecha</button></div>
+      ${items.length ? `<div class="cds">${items.map(cell).join('')}</div>`
+        : '<p class="small muted" style="margin:0">Añade una fecha que estés esperando: un viaje, un examen, el fin de un contrato… Tus vacaciones salen solas cuando las marcas en el calendario.</p>'}
+    </div>`;
+  }
+  function openCountdownSheet(id) {
+    const c = id ? state.countdowns.find((x) => x.id === id) : null;
+    openSheet(`
+      <h2 class="sheet-title" id="sheetTitle">${c ? 'Editar fecha' : 'Nueva cuenta atrás'}</h2>
+      <form id="cdForm" novalidate>
+        <input type="hidden" name="cid" value="${c ? esc(c.id) : ''}">
+        <label class="field"><span>Nombre</span><input class="input" name="name" maxlength="30" placeholder="Viaje a Roma" autocomplete="off" value="${c ? esc(c.name) : ''}"></label>
+        <label class="field"><span>Fecha</span><input class="input" type="date" name="date" min="${todayKey()}" value="${c ? c.date : keyOfIdx(todayIdx() + 30)}"></label>
+        <p class="error" id="cdError" role="alert"></p>
+        <div class="btn-row"><button type="submit" class="btn btn-primary">${c ? 'Guardar' : 'Añadir'}</button>
+          ${c ? `<button type="button" class="btn btn-danger" data-action="cd-del" data-id="${esc(c.id)}">Quitar</button>` : '<button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button>'}</div>
+      </form>`, { type: 'cd' });
+  }
+  function saveCountdown(form) {
+    const name = form.name.value.trim().slice(0, 30);
+    if (!name) { $('#cdError').textContent = 'Escribe un nombre.'; return; }
+    if (!isValidKey(form.date.value)) { $('#cdError').textContent = 'Elige la fecha.'; return; }
+    if (idxOf(form.date.value) < todayIdx()) { $('#cdError').textContent = 'Elige hoy o una fecha futura.'; return; }
+    const id = form.cid.value; // (no se llama «id»: taparía form.id y el formulario no se reconocería)
+    const c = id && state.countdowns.find((x) => x.id === id);
+    if (c) Object.assign(c, { name, date: form.date.value });
+    else {
+      if (state.countdowns.length >= 12) { $('#cdError').textContent = 'Has llegado al máximo de 12 fechas.'; return; }
+      state.countdowns.push({ id: uid(), name, date: form.date.value });
+    }
+    save(); closeSheet(); render(); toast(c ? 'Fecha guardada' : 'Cuenta atrás añadida');
   }
   function dayName(tags) { return tags.length ? tags.map((t) => t.name).join(' + ') : 'Sin turno'; }
   function dayTime(tags) {
@@ -973,6 +1123,8 @@
         ${range === 'month' ? monthGridHTML(p.y, p.m, { compact: true, dimPast: true }) : weekHTML(t)}
       </div>
       ${notes}
+      ${countdownHTML()}
+      ${juntosHTML()}
       <div class="grid-2">
         <div class="panel"><h2 class="label">Próximo libre</h2>${offHTML}</div>
         <div class="panel"><h2 class="label">Horas del mes</h2>${statHours(monthStats(p.y, p.m), `en ${MONTHS[p.m]}`)}</div>
@@ -1751,7 +1903,59 @@
     sheetCtx = null;
     setTimeout(() => { if (!sheet.classList.contains('open')) sheet.hidden = true; }, 230);
     if (lastFocus && document.contains(lastFocus)) lastFocus.focus({ preventScroll: true });
+    const panel = $('#sheet .sheet-panel');
+    if (panel) { panel.style.transition = ''; panel.style.transform = ''; }
+    const bd = $('#sheet .sheet-backdrop');
+    if (bd) bd.style.opacity = '';
   }
+
+  /* 2.0 · La hoja se cierra deslizándola hacia abajo (desde arriba del todo, o tirando del asa). */
+  (function deslizarParaCerrar() {
+    const panel = $('#sheet .sheet-panel'), bd = $('#sheet .sheet-backdrop');
+    if (!panel) return;
+    let y0 = 0, x0 = 0, dy = 0, t0 = 0, posible = false, arrastrando = false;
+    panel.addEventListener('touchstart', (e) => {
+      arrastrando = false; dy = 0;
+      if (e.touches.length !== 1 || $('#sheet').hidden) { posible = false; return; }
+      const t = e.touches[0]; y0 = t.clientY; x0 = t.clientX; t0 = Date.now();
+      const area = e.target.closest('textarea');
+      posible = !!e.target.closest('.sheet-grip, .sheet-title') || (panel.scrollTop <= 0 && !(area && area.scrollTop > 0));
+    }, { passive: true });
+    panel.addEventListener('touchmove', (e) => {
+      if (!posible) return;
+      const t = e.touches[0], ddy = t.clientY - y0, ddx = t.clientX - x0;
+      if (!arrastrando) {
+        if (Math.abs(ddy) < 8 && Math.abs(ddx) < 8) return;
+        if (ddy <= 0 || Math.abs(ddx) > Math.abs(ddy)) { posible = false; return; } // hacia arriba o de lado: es scroll
+        arrastrando = true;
+        panel.style.transition = 'none';
+        if (bd) bd.style.transition = 'none';
+        if (document.activeElement && panel.contains(document.activeElement)) document.activeElement.blur();
+      }
+      e.preventDefault();
+      dy = Math.max(0, ddy);
+      panel.style.transform = `translateY(${dy}px)`;
+      if (bd) bd.style.opacity = String(Math.max(0.2, 1 - dy / (panel.offsetHeight || 400)));
+    }, { passive: false });
+    const soltar = () => {
+      if (!arrastrando) return;
+      arrastrando = false; posible = false;
+      const rapido = dy / Math.max(1, Date.now() - t0) > 0.6 && dy > 40;
+      panel.style.transition = 'transform .22s cubic-bezier(.2, .8, .2, 1)';
+      if (bd) bd.style.transition = '';
+      if (dy > Math.min(140, panel.offsetHeight * 0.3) || rapido) {
+        panel.style.transform = 'translateY(105%)';
+        if (bd) bd.style.opacity = '0';
+        setTimeout(closeSheet, reducedMotion() ? 0 : 200);
+      } else {
+        panel.style.transform = '';
+        if (bd) bd.style.opacity = '';
+        setTimeout(() => { panel.style.transition = ''; }, 240);
+      }
+    };
+    panel.addEventListener('touchend', soltar);
+    panel.addEventListener('touchcancel', soltar);
+  })();
 
   function confirmDialog({ title, text, ok = 'Aceptar', cancel = 'Cancelar', danger = false, alertOnly = false }) {
     return new Promise((resolve) => {
@@ -2460,6 +2664,43 @@
   /* ================= Bienvenida ================= */
 
   let welcome = { step: 0, card: null };
+  /* ================= 2.0 · Tarjeta de novedades tras actualizar ================= */
+  // Solo guarda qué versión has visto (no son datos tuyos), por eso va aparte y sin cifrar.
+  const NEWS_KEY = 'tau.novedades';
+  const NOVEDADES = [
+    ['reloj', 'Cuenta atrás', 'En Hoy: cuántos turnos te quedan para librar, cuánto falta para tus vacaciones y para las fechas que tú añadas (un viaje, un examen…).'],
+    ['estrella', '¿Cuándo libramos juntos?', 'Con los turnos que te han enviado compañeros o tu familia, Tau te dice qué días libráis a la vez, y cuántos caen en fin de semana.'],
+    ['casa', 'Cierra las ventanas deslizando', 'Las hojas que se abren desde abajo (un día, una etiqueta, un ajuste…) se cierran deslizándolas hacia abajo, sin buscar «Cancelar».'],
+    ['bandera', 'Tarjeta de novedades', 'A partir de ahora, cada actualización te contará aquí lo que ha cambiado.'],
+  ];
+  function marcarNovedadesVistas() { try { localStorage.setItem(NEWS_KEY, APP_VERSION); } catch (e) { /* sin espacio: se volverá a enseñar */ } }
+  function maybeNews() {
+    if (!state.appearance.onboarded) return;
+    let visto = null;
+    try { visto = localStorage.getItem(NEWS_KEY); } catch (e) { /* sin acceso: no se enseña */ return; }
+    if (visto === APP_VERSION) return;
+    let box = $('#news');
+    if (!box) { box = document.createElement('div'); box.id = 'news'; box.className = 'welcome news'; box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', 'newsTitle'); document.body.appendChild(box); }
+    const [mayor, ...resto] = APP_VERSION.split('.');
+    box.innerHTML = `<div class="welcome-panel">
+      <div class="news-card">${cardHTML(todayIdx())}<div class="news-ver"><span class="kicker">Actualización instalada</span><b class="num">${esc(mayor)}<small>.${esc(resto.join('.') || '0')}</small></b></div></div>
+      <h2 id="newsTitle">Lo nuevo en Tau ${esc(APP_VERSION)}</h2>
+      <p>Tus datos siguen igual y solo en este dispositivo. Esto es lo que ha cambiado:</p>
+      <ul class="news-list">${NOVEDADES.map(([ic, t, d]) => `<li><span class="news-ico">${iconSVG(ic)}</span><span><b>${esc(t)}</b><span>${esc(d)}</span></span></li>`).join('')}</ul>
+      <div class="news-foot"><button class="btn btn-primary" data-action="news-ok">Entendido</button></div>
+    </div>`;
+    box.hidden = false;
+    setTimeout(() => { const b = box.querySelector('[data-action="news-ok"]'); if (b) b.focus({ preventScroll: true }); }, 250);
+  }
+  function closeNews() {
+    marcarNovedadesVistas();
+    const box = $('#news');
+    if (!box) return;
+    if (reducedMotion()) { box.hidden = true; return; }
+    box.classList.add('saliendo');
+    setTimeout(() => { box.hidden = true; box.classList.remove('saliendo'); }, 240);
+  }
+
   function maybeWelcome() {
     if (state.appearance.onboarded) return;
     welcome = { step: 0, card: state.appearance.card };
@@ -2556,6 +2797,19 @@
         if (sheetCtx && sheetCtx.type === 'day') saveDay(sheetCtx.idx, patternIds(sheetCtx.idx).slice(), dayExtrasFromForm(sheetCtx.idx));
         break;
       case 'close-sheet': closeSheet(); break;
+      // 2.0 · Libramos juntos, cuenta atrás y novedades
+      case 'juntos-con': juntosCon = id; render(); break;
+      case 'juntos-mas': openJuntosSheet(); break;
+      case 'cd-new': openCountdownSheet(null); break;
+      case 'cd-edit': openCountdownSheet(id); break;
+      case 'cd-del': {
+        const prev = state.countdowns.slice();
+        state.countdowns = state.countdowns.filter((c) => c.id !== id);
+        save(); closeSheet(); render();
+        toast('Fecha quitada', { label: 'Deshacer', fn: () => { state.countdowns = prev; save(); render(); } });
+        break;
+      }
+      case 'news-ok': closeNews(); break;
       case 'focus-open': openFocus(); break;
       case 'focus-close': closeFocus(); break;
 
@@ -2782,13 +3036,14 @@
         if (welcome.card) state.appearance.card = welcome.card;
         state.appearance.onboarded = true;
         save(); $('#welcome').hidden = true; show('hoy');
+        marcarNovedadesVistas(); // quien instala por primera vez no necesita la tarjeta de novedades
         break;
     }
   });
 
   document.addEventListener('submit', async (e) => {
     const f = e.target;
-    const handlers = { tagForm: saveTag, catForm: saveCat, carForm: saveCar, holForm: saveHol, pinForm: savePin, exportForm: exportBackup, shareForm: shareTurno };
+    const handlers = { tagForm: saveTag, catForm: saveCat, carForm: saveCar, holForm: saveHol, pinForm: savePin, exportForm: exportBackup, shareForm: shareTurno, cdForm: saveCountdown };
     if (handlers[f.id]) { e.preventDefault(); handlers[f.id](f); return; }
     if (f.id === 'fillForm') { e.preventDefault(); applyFill(false); return; }
     if (f.id === 'pinOffForm') {
@@ -3001,6 +3256,7 @@
     save(); // guarda ya el formato 1.3 si venía de una versión anterior (cifrado, si hay PIN)
     show(location.hash.slice(1) || 'hoy', false);
     maybeWelcome();
+    maybeNews();
     if (state.appearance.onboarded && state.appearance.hoyFull && current === 'hoy' && !lock.on) openFocus();
   }
 
