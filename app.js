@@ -3,7 +3,7 @@
 'use strict';
 (function () {
 
-  const APP_VERSION = '2.0';
+  const APP_VERSION = '2.1';
   const STORE_KEY = 'tau.v1';          // sin PIN: estado en claro
   const STORE_ENC_KEY = 'tau.v1.enc';  // con PIN: estado cifrado (AES-256-GCM); STORE_KEY no se usa entonces
   const SEC_KEY = 'tau.sec';
@@ -12,33 +12,45 @@
   const MAX_PER_DAY = 2;
   const BACKUP_DAYS = 30;
 
-  const CARD_COLORS = [
-    { id: 'nebulosa',      name: 'Nebulosa',      group: 'Universo', from: '#3B1F5C', to: '#0B0614', accent: '#9C7BD0' },
-    { id: 'galaxia',       name: 'Galaxia',       group: 'Universo', from: '#1B2A5A', to: '#05081A', accent: '#6C8BE0' },
-    { id: 'aurora',        name: 'Aurora',        group: 'Universo', from: '#1F5C55', to: '#0A1430', accent: '#6FD0B8' },
-    { id: 'eclipse',       name: 'Eclipse',       group: 'Universo', from: '#2A2A35', to: '#000000', accent: '#C9C9D6' },
-    { id: 'quasar',        name: 'Quásar',        group: 'Universo', from: '#5A2A6E', to: '#120A24', accent: '#D08BD8' },
-    { id: 'polvo-estelar', name: 'Polvo estelar', group: 'Universo', from: '#4A4560', to: '#14121E', accent: '#D8C89A' },
-    { id: 'abisal',        name: 'Abisal',        group: 'Océano',   from: '#0A2A44', to: '#020B14', accent: '#3D8BC9' },
-    { id: 'arrecife',      name: 'Arrecife',      group: 'Océano',   from: '#1F6B73', to: '#0A2A2E', accent: '#6FC8C8' },
-    { id: 'marea',         name: 'Marea',         group: 'Océano',   from: '#235A8C', to: '#0B1E33', accent: '#8FC0EA' },
-    { id: 'laguna',        name: 'Laguna',        group: 'Océano',   from: '#2E7D74', to: '#0E2B28', accent: '#8FE0C8' },
-    { id: 'tormenta',      name: 'Tormenta',      group: 'Océano',   from: '#3A4A5C', to: '#12181F', accent: '#A9BCD0' },
-    { id: 'coral',         name: 'Coral',         group: 'Océano',   from: '#9A4E46', to: '#2E1210', accent: '#F0A090' },
-    { id: 'brasa',         name: 'Brasa',         group: 'Fuego',    from: '#8A2A12', to: '#2A0A04', accent: '#F08A4B' },
-    { id: 'llama',         name: 'Llama',         group: 'Fuego',    from: '#B0561E', to: '#3A1406', accent: '#F5B860' },
-    { id: 'magma',         name: 'Magma',         group: 'Fuego',    from: '#6E1A1A', to: '#1F0505', accent: '#E0604A' },
-    { id: 'ascua',         name: 'Ascua',         group: 'Fuego',    from: '#9A4A1A', to: '#2E1406', accent: '#F0C070' },
-    { id: 'ceniza',        name: 'Ceniza',        group: 'Fuego',    from: '#4A3F3A', to: '#161210', accent: '#D08A5A' },
-    { id: 'volcan',        name: 'Volcán',        group: 'Fuego',    from: '#3A1A14', to: '#0A0504', accent: '#C8502A' },
-    { id: 'selva',         name: 'Selva',         group: 'Jungla',   from: '#1F4A2A', to: '#07170C', accent: '#6FBF7A' },
-    { id: 'jade',          name: 'Jade',          group: 'Jungla',   from: '#1F6B57', to: '#08241D', accent: '#7ED8B8' },
-    { id: 'musgo',         name: 'Musgo',         group: 'Jungla',   from: '#4F5A2A', to: '#1A1F0A', accent: '#C0CC6A' },
-    { id: 'helecho',       name: 'Helecho',       group: 'Jungla',   from: '#3E6B3A', to: '#132412', accent: '#A8D88A' },
-    { id: 'liana',         name: 'Liana',         group: 'Jungla',   from: '#2F5A3A', to: '#0C1F14', accent: '#D8C06A' },
-    { id: 'umbria',        name: 'Umbría',        group: 'Jungla',   from: '#1A2E24', to: '#050C08', accent: '#5FA080' }
-  ];
-  const GROUPS = ['Universo', 'Océano', 'Fuego', 'Jungla'];
+  /* 2.1 · Ocho colecciones sobrias, sin dibujos. Cada una tiene su composición (ver cardArt).
+     from: color base para la interfaz · muestra: fondo CSS de la tarjeta · accent: acento de la app. */
+  const CARD_COLORS = [];
+  const CLARO = '#F1EEE8', OSCURO = '#1C1B19';
+  function addCards(group, lista, build) {
+    for (const [id, name, ...d] of lista) CARD_COLORS.push(Object.assign({ id, name, group, ink: CLARO, light: false }, build(...d)));
+  }
+  const liso = (bg, accent) => ({ from: bg, muestra: bg, accent, dot: accent });
+  addCards('Universo', [['nebulosa', 'Nebulosa', '#34204F', '#B39AE0'], ['galaxia', 'Galaxia', '#1A2650', '#8AA4EA'], ['aurora', 'Aurora', '#163F42', '#7FD3BC'],
+    ['eclipse', 'Eclipse', '#1A1A20', '#C9C9D6'], ['quasar', 'Quásar', '#451F56', '#D79BDD'], ['polvo-estelar', 'Polvo estelar', '#35313F', '#D8C89A']], liso);
+  addCards('Océano', [['abisal', 'Abisal', '#0B2338', '#6FAFE0'], ['arrecife', 'Arrecife', '#17525A', '#8FDCDC'], ['marea', 'Marea', '#1D4770', '#A8CFF0'],
+    ['laguna', 'Laguna', '#245F59', '#A0E8D4'], ['tormenta', 'Tormenta', '#2D3947', '#B9CBDD'], ['coral', 'Coral', '#7C423C', '#F6B6A8']], liso);
+  addCards('Fuego', [['brasa', 'Brasa', '#3A140B', '#D9713A'], ['llama', 'Llama', '#47200D', '#E39A45'], ['magma', 'Magma', '#2E0B0B', '#C9503E'],
+    ['ascua', 'Ascua', '#40200D', '#DDA458'], ['ceniza', 'Ceniza', '#25201E', '#B98562'], ['volcan', 'Volcán', '#1D0E0B', '#B54A28']],
+    (bg, accent) => ({ from: bg, muestra: `linear-gradient(90deg,${accent} 26%,${bg} 26%)`, accent, dot: accent }));
+  addCards('Jungla', [['selva', 'Selva', '#163820', '#84CC90'], ['jade', 'Jade', '#174F42', '#8FE0C4'], ['musgo', 'Musgo', '#3A431F', '#CDD683'],
+    ['helecho', 'Helecho', '#2C4F2A', '#B4E096'], ['liana', 'Liana', '#213F2A', '#DEC877'], ['umbria', 'Umbría', '#122019', '#72B592']], liso);
+  // Japón: [color, sello, acento]
+  addCards('Japón', [['sakura', 'Sakura', '#7D5560', '#4A2A33', '#F2B5C4'], ['indigo', 'Índigo', '#1E2D4A', '#8C2F27', '#9DB8E8'], ['matcha', 'Matcha', '#49533A', '#232A18', '#CBD98E'],
+    ['torii', 'Torii', '#7C2F25', '#3A120D', '#F2D2A0'], ['sumi', 'Sumi', '#1B1A19', '#8E2C22', '#D0553F'], ['fuji', 'Fuji', '#3C4262', '#83453C', '#F0A58C']],
+    (bg, seal, accent) => ({ from: bg, muestra: bg, seal, accent, dot: seal }));
+  // Desierto: [color, tinta, franja, tinta de la franja, acento]
+  addCards('Desierto', [['duna', 'Duna', '#C2AB88', OSCURO, '#8A6F4C', CLARO, '#D9B57A'], ['oasis', 'Oasis', '#2D4A43', CLARO, '#A8956F', OSCURO, '#E8C87A'],
+    ['arcilla', 'Arcilla', '#80503F', CLARO, '#4E2D23', CLARO, '#F0AE8A'], ['canon', 'Cañón', '#5C352A', CLARO, '#B08066', OSCURO, '#E89060'],
+    ['espejismo', 'Espejismo', '#55515C', CLARO, '#A89C94', OSCURO, '#F0C9A8'], ['datil', 'Dátil', '#4B3726', CLARO, '#8F6B45', CLARO, '#D9A066']],
+    (bg, ink, band, bink, accent) => ({ from: band, muestra: `linear-gradient(180deg,${bg} 72%,${band} 72%)`, bg, ink, band, bink, accent, dot: ink, light: ink === OSCURO }));
+  // Glaciar: [color, tinta, barra, fondo de la interfaz, acento]
+  addCards('Glaciar', [['tempano', 'Témpano', '#DCE6EA', '#15242C', '#3F7388', '#2F5A6E', '#8CC8DE'], ['ventisca', 'Ventisca', '#ECEDEE', '#1D2227', '#66727E', '#47515C', '#BCC9D6'],
+    ['cumbre', 'Cumbre', '#1F324A', CLARO, '#8AAAD0', '#1F324A', '#A9CBF0'], ['escarcha', 'Escarcha', '#CBDAD7', '#13211F', '#3C716B', '#2E5955', '#8FD0C4'],
+    ['boreal', 'Boreal', '#163534', CLARO, '#6FB3A0', '#163534', '#8DF0B4'], ['grieta', 'Grieta', '#0E1F2E', CLARO, '#5E9CBB', '#0E1F2E', '#5CC8E8']],
+    (bg, ink, bar, from, accent) => ({ from, muestra: bg, ink, bar, accent, dot: bar, light: ink !== CLARO }));
+  // Metales: [tres tonos, tinta, filete, acento]
+  addCards('Metales', [['bronce', 'Bronce', '#705838', '#41311D', '#5E4A2F', '#F0E0C0', '#C9AA76', '#E3BC80'], ['cobre', 'Cobre', '#8A5543', '#4C2A20', '#754536', '#F6DDD0', '#D29A84', '#F2A886'],
+    ['acero', 'Acero', '#C9CED3', '#989FA7', '#B8BEC4', '#1C2228', '#5E6872', '#C8D4DE'], ['grafito', 'Grafito', '#3A3D41', '#17191B', '#2C2F33', '#E4E6E8', '#6E747B', '#A8AEB8'],
+    ['orviejo', 'Oro viejo', '#5E5030', '#2F2816', '#4C4126', '#EAD9A4', '#B79F5C', '#D4B35A'], ['titanio', 'Titanio', '#6A6D75', '#3C3E45', '#585B63', '#EDEEF2', '#9EA2AD', '#B8C0E0']],
+    (a, b, c, ink, edge, accent) => ({ from: b, muestra: `linear-gradient(135deg,${a},${b},${c})`, ink, edge, accent, dot: ink, light: ink === '#1C2228' }));
+  const GROUPS = ['Universo', 'Océano', 'Fuego', 'Jungla', 'Japón', 'Desierto', 'Glaciar', 'Metales'];
+  const GRUPOS_BASE = ['Universo', 'Océano', 'Fuego', 'Jungla'];
+  const FONDOS = [['none', 'Sin fondo'], ['aurora', 'Aurora'], ['halo', 'Halo'], ['grano', 'Grano de papel']];
   const DEFAULT_CARD = 'galaxia';
   const THEMES = [
     { id: 'light', name: 'Claro',     meta: '#F4F3EF', tint: 0.14 },
@@ -51,7 +63,11 @@
     'Océano':   ['#1F6B73', '#2E7D74', '#3D8BC9', '#235A8C', '#6FC8C8', '#4A9FB8', '#0E4F66', '#8FC0EA', '#5FA8A0', '#26809A', '#A9BCD0', '#F0A090'],
     'Fuego':    ['#D9A441', '#C8693B', '#B0505A', '#E0604A', '#F08A4B', '#9A3B1E', '#F5B860', '#C8502A', '#8A2A12', '#E8C24A', '#D08A5A', '#A84040'],
     'Jungla':   ['#6B8F5E', '#3E7C6B', '#A3A35A', '#4F7A3A', '#7ED8B8', '#C0CC6A', '#2F5A3A', '#A8D88A', '#5FA080', '#8A9A3A', '#D8C06A', '#6E9A9F'],
-    'Neutros':  ['#8E949B', '#5F6670', '#B5AFA4', '#3A3F47', '#D0CCC4', '#6E6259']
+    'Neutros':  ['#8E949B', '#5F6670', '#B5AFA4', '#3A3F47', '#D0CCC4', '#6E6259'],
+    'Japón':    ['#E0B45A', '#D0553F', '#33528C', '#9B2D1F', '#8A9A5B', '#7A5A8C', '#6C90C0', '#F2B5C4', '#4F6B3A', '#C98A9A', '#35332F', '#CBD98E'],
+    'Desierto': ['#E3B567', '#C2703D', '#5B5F86', '#9E3D2A', '#7E8A55', '#8A6A8E', '#3F7A70', '#F4D39A', '#8E4632', '#D9A066', '#6A4526', '#E89060'],
+    'Glaciar':  ['#D8C27A', '#D0906E', '#35557A', '#B86A78', '#4F9A8C', '#7C7AB8', '#5CA8D0', '#B8E4F0', '#1C4C6E', '#8DC8A8', '#56677A', '#A9CBF0'],
+    'Metales':  ['#D4B35A', '#C07450', '#4A6078', '#8A3E30', '#6E8A74', '#6E6488', '#8A98A8', '#E3BC80', '#33363B', '#A88A5A', '#C8D4DE', '#565A66']
   };
   const TAG_PALETTE = [].concat(...Object.values(TAG_PALETTES));
   /* Orden para colorear las etiquetas con una colección: tonos bien distintos entre sí. */
@@ -186,13 +202,14 @@
         { id: 'c-ap',  name: 'Asuntos particulares', total: 6, rule: normRule(), adjust: {} },
         { id: 'c-pn',  name: 'Permiso de Navidad', total: 2, rule: normRule(), adjust: {} }
       ],
-      used: {}
+      used: {},
+      vacFix: true
     };
   }
   function defaultCar() { return { people: [], start: null, mode: 'day', block: 2, events: {}, settled: {} }; }
   function defaultHolidays() { return { national: true, thursday: true, easterMonday: false, custom: [] }; }
   function defaultAppearance() {
-    return { theme: 'dark', card: DEFAULT_CARD, name: '', hoyRange: 'week', fontScale: 1, tilt: true, texture: 'none', hoyFull: false, onboarded: false, compare: null, mesesVista: 1 };
+    return { theme: 'dark', card: DEFAULT_CARD, name: '', hoyRange: 'week', fontScale: 1, texture: 'none', fondo: 'none', hoyFull: false, onboarded: false, compare: null, mesesVista: 1 };
   }
   function defaultState() {
     return {
@@ -304,7 +321,8 @@
         const reglaSinTocar = isObj(c.rule) ? c.rule : {};
         const esReglaDeFabricaAntigua = (reglaSinTocar.mode || 'natural') === 'natural'
           && !reglaSinTocar.firstX2 && !reglaSinTocar.lastX2 && (reglaSinTocar.perDay === undefined || reglaSinTocar.perDay === 1);
-        const rule = c.id === 'c-vac' && esReglaDeFabricaAntigua
+        // Solo la primera vez: con vacFix ya puesto se respeta lo que haya elegido el usuario.
+        const rule = raw.special.vacFix !== true && c.id === 'c-vac' && esReglaDeFabricaAntigua
           ? normRule({ mode: 'work', firstX2: true, lastX2: true })
           : normRule(c.rule);
         cats.push({ id: c.id.slice(0, 40), name: cleanText(c.name, 40) || 'Sin nombre', total: Math.max(0, Math.min(366, Math.round(Number(c.total) || 0))),
@@ -318,7 +336,7 @@
         used[cid] = {};
         for (const [y, n] of Object.entries(years)) if (/^\d{4}$/.test(y)) used[cid][y] = Math.max(0, Math.min(366, Math.round(Number(n) || 0)));
       }
-      special = { link: raw.special.link !== false, cats, used };
+      special = { link: raw.special.link !== false, cats, used, vacFix: true };
     }
     const car = defaultCar();
     if (isObj(raw.car)) {
@@ -354,8 +372,8 @@
       hoyRange: a.hoyRange === 'month' ? 'month' : 'week',
       mesesVista: [1, 2, 3].includes(a.mesesVista) ? a.mesesVista : 1,
       fontScale: [1, 1.12, 1.25].includes(a.fontScale) ? a.fontScale : 1,
-      tilt: a.tilt !== false,
       texture: ['none', 'topo', 'relief', 'guilloche', 'sonar', 'stars'].includes(a.texture) ? a.texture : 'none',
+      fondo: ['none', 'aurora', 'halo', 'grano'].includes(a.fondo) ? a.fondo : 'none',
       hoyFull: a.hoyFull === true,
       // Quien ya usaba la app no ve la bienvenida.
       onboarded: a.onboarded === true || pattern.cycle.length > 0 || Object.keys(overrides).length > 0,
@@ -879,11 +897,6 @@
   /* ================= Tarjeta ================= */
 
   const colorById = (id) => CARD_COLORS.find((c) => c.id === id) || CARD_COLORS.find((c) => c.id === DEFAULT_CARD);
-  function tauSVG(accent) {
-    return `<svg class="tcard-print" viewBox="0 0 350 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-      <text x="272" y="92" text-anchor="middle" dominant-baseline="central" font-family="Georgia, 'Noto Serif', 'Times New Roman', serif" font-weight="700" font-size="178" fill="${accent}" opacity="0.88">τ</text>
-    </svg>`;
-  }
   /* ---------- Texturas de la tarjeta (dibujadas aquí, sin imágenes externas) ---------- */
   const TEXTURES = [
     { id: 'none', name: 'Sin textura' },
@@ -959,6 +972,84 @@
     return `<svg class="${cls}" viewBox="0 0 350 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">${textureBody(id)}</svg>`;
   }
 
+  /* ---------- Composiciones de la tarjeta (350 × 200), una por colección ---------- */
+  function sv(x, y, texto, size, fill, weight = 400, o = {}) {
+    return `<text x="${x}" y="${y}" font-size="${size}" fill="${fill}" font-weight="${weight}"${o.a ? ` text-anchor="${o.a}"` : ''}${o.l ? ` letter-spacing="${o.l}"` : ''}${o.op ? ` opacity="${o.op}"` : ''}${o.serif ? ' class="serif"' : ''}>${esc(texto)}</text>`;
+  }
+  const rc = (x, y, w, h, fill, extra = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}" ${extra}/>`;
+  const tauT = (x, y, size, fill, o = {}) => sv(x, y, 'τ', size, fill, o.w || 700, { a: 'middle', serif: true, op: o.op });
+  /** Cuerpo de letra que hace caber un texto en un ancho dado. */
+  const fit = (texto, base, ancho) => Math.round(Math.min(base, ancho / (Math.max(1, texto.length) * 0.55)) * 10) / 10;
+  let brushed = null;
+  function brushedLines() {
+    if (brushed) return brushed;
+    const rnd = seeded(13);
+    let out = '';
+    for (let i = 0; i < 130; i++) out += rc((rnd() * 350 - 60).toFixed(1), (rnd() * 200).toFixed(1), (60 + rnd() * 140).toFixed(0), 0.6, i % 2 ? '#fff' : '#000', `opacity="${i % 2 ? 0.07 : 0.09}"`);
+    return (brushed = out);
+  }
+  /** d: { name, time, abbr, user, day, wd, mes, hol, start, end, dur } */
+  const COMPOSICIONES = {
+    'Universo': (c, d) =>
+      sv(175, 30, c.name.toUpperCase(), 10, c.accent, 700, { a: 'middle', l: 5 }) +
+      sv(175, 96, d.name, fit(d.name, 36, 310), c.ink, 300, { a: 'middle' }) +
+      sv(175, 120, d.time, fit(d.time, 13, 310), c.ink, 400, { a: 'middle', op: 0.8 }) +
+      (d.hol ? sv(175, 140, d.hol, fit(d.hol, 10, 300), c.accent, 600, { a: 'middle' }) : '') +
+      rc(40, 166, 108, 0.8, c.ink, 'opacity=".3"') + rc(202, 166, 108, 0.8, c.ink, 'opacity=".3"') + tauT(175, 176, 36, c.accent) +
+      sv(40, 188, d.user, fit(d.user, 9, 108), c.ink, 600, { l: 2, op: 0.7 }) +
+      sv(310, 188, `${d.wd3} ${d.day}`, 9, c.ink, 600, { a: 'end', l: 2, op: 0.7 }),
+    'Océano': (c, d) => {
+      const horas = d.start
+        ? sv(22, 178, d.dur, 12, c.accent, 600) + sv(328, 152, d.start, 20, c.ink, 400, { a: 'end' }) + sv(328, 178, d.end, 20, c.ink, 400, { a: 'end', op: 0.65 })
+        : sv(22, 178, d.time, 12, c.accent, 600);
+      return tauT(36, 44, 40, c.accent) + sv(328, 34, c.name.toUpperCase(), 10, c.ink, 600, { a: 'end', l: 4, op: 0.7 }) +
+        rc(22, 62, 306, 0.8, c.ink, 'opacity=".28"') + sv(22, 84, d.user, fit(d.user, 9, 170), c.ink, 600, { l: 3, op: 0.65 }) +
+        sv(328, 84, d.hol ? d.hol.toUpperCase() : `${d.wd3} ${d.day} ${d.mes}`, d.hol ? fit(d.hol, 9, 130) : 9, c.ink, 600, { a: 'end', l: 1, op: 0.65 }) +
+        sv(21, 152, d.name, fit(d.name, 42, 215), c.ink, 600) + horas;
+    },
+    'Fuego': (c, d) =>
+      rc(0, 0, 92, 200, c.accent) + tauT(46, 108, 76, c.from) + sv(46, 176, d.abbr, fit(d.abbr, 20, 72), c.from, 700, { a: 'middle' }) +
+      sv(116, 36, c.name.toUpperCase(), 10, c.accent, 700, { l: 4 }) +
+      sv(115, 100, d.name, fit(d.name, 36, 215), c.ink, 600) + sv(116, 124, d.time, fit(d.time, 13, 215), c.ink, 400, { op: 0.85 }) +
+      (d.hol ? sv(116, 140, d.hol, fit(d.hol, 10, 210), c.accent, 600) : '') +
+      rc(116, 148, 212, 0.8, c.ink, 'opacity=".3"') + sv(116, 174, d.user, fit(d.user, 10, 140), c.ink, 600, { l: 3, op: 0.8 }) +
+      sv(328, 174, `${d.wd3} ${d.day}`, 10, c.ink, 600, { a: 'end', l: 2, op: 0.8 }),
+    'Jungla': (c, d) =>
+      sv(72, 108, String(d.day), 72, c.accent, 300, { a: 'middle' }) + sv(72, 134, d.wd.toUpperCase(), 9, c.ink, 600, { a: 'middle', l: 3, op: 0.7 }) +
+      rc(134, 28, 0.8, 144, c.ink, 'opacity=".3"') + sv(156, 42, c.name.toUpperCase(), 10, c.ink, 600, { l: 4, op: 0.7 }) +
+      (d.hol ? sv(156, 62, d.hol, fit(d.hol, 10, 175), c.accent, 600) : '') +
+      sv(155, 100, d.name, fit(d.name, 34, 180), c.ink, 600) + sv(156, 124, d.time, fit(d.time, 13, 180), c.ink, 400, { op: 0.85 }) +
+      sv(156, 168, d.user, fit(d.user, 10, 135), c.ink, 600, { l: 3, op: 0.75 }) + tauT(314, 170, 34, c.accent),
+    'Japón': (c, d) =>
+      rc(268, 0, 0.8, 200, c.ink, 'opacity=".35"') + sv(24, 32, `${d.wd.toUpperCase()} ${d.day}`, 10, c.ink, 600, { l: 3, op: 0.7 }) +
+      (d.hol ? sv(24, 50, d.hol, fit(d.hol, 10, 225), c.ink, 600, { op: 0.85 }) : '') +
+      sv(23, 104, d.name, fit(d.name, 34, 232), c.ink, 400) + sv(24, 126, d.time, fit(d.time, 13, 232), c.ink, 400, { op: 0.8 }) +
+      sv(24, 176, d.user, fit(d.user, 10, 220), c.ink, 600, { l: 3, op: 0.8 }) +
+      rc(294, 22, 30, 30, c.seal) + tauT(309, 45, 24, '#F3EEE4') +
+      `<text transform="translate(309 70) rotate(90)" font-size="10" font-weight="600" letter-spacing="4" fill="${c.ink}">${esc(c.name.toUpperCase())}</text>`,
+    'Desierto': (c, d) =>
+      rc(0, 144, 350, 56, c.band) + sv(24, 36, d.hol ? `${c.name} · ${d.hol}`.toUpperCase() : c.name.toUpperCase(), d.hol ? fit(`${c.name} · ${d.hol}`, 10, 240) : 10, c.ink, 700, { l: d.hol ? 1 : 4, op: 0.75 }) +
+      sv(23, 96, d.name, fit(d.name, 36, 260), c.ink, 600) + sv(24, 120, d.time, fit(d.time, 13, 300), c.ink, 400, { op: 0.85 }) +
+      tauT(314, 52, 44, c.ink) + sv(24, 177, d.user, fit(d.user, 11, 230), c.bink, 600, { l: 3 }) +
+      sv(326, 181, d.abbr, fit(d.abbr, 24, 70), c.bink, 700, { a: 'end' }),
+    'Glaciar': (c, d) =>
+      rc(0, 0, 6, 200, c.bar) + sv(26, 34, 'Tau', 14, c.ink, 700) + sv(326, 34, c.name.toUpperCase(), 10, c.ink, 600, { a: 'end', l: 3, op: 0.7 }) +
+      rc(26, 48, 300, 0.8, c.ink, 'opacity=".3"') + sv(25, 96, d.name, fit(d.name, 34, 245), c.ink, 300) + tauT(304, 100, 50, c.bar, { w: 400 }) +
+      rc(26, 122, 300, 0.8, c.ink, 'opacity=".3"') +
+      [['ENTRADA', d.start || '—', 26], ['SALIDA', d.end || '—', 116], ['HORAS', d.dur || '—', 206]].map(([k, v, x]) =>
+        sv(x, 142, k, 9, c.ink, 600, { l: 2, op: 0.6 }) + sv(x, 162, v, 16, c.ink, 600)).join('') +
+      sv(26, 188, d.user, fit(d.user, 9, 150), c.ink, 600, { l: 3, op: 0.65 }) +
+      sv(326, 188, d.hol ? d.hol.toUpperCase() : `${d.wd3} ${d.day} ${d.mes}`, d.hol ? fit(d.hol, 9, 130) : 9, c.ink, 600, { a: 'end', l: 1, op: 0.65 }),
+    'Metales': (c, d) =>
+      brushedLines() + rc(10, 10, 330, 180, 'none', `stroke="${c.edge}" stroke-width=".9" rx="8"`) +
+      tauT(280, 134, 108, '#000', { op: 0.3 }) + tauT(278.8, 132.8, 108, c.ink, { op: 0.9 }) +
+      sv(28, 40, c.name.toUpperCase(), 10, c.ink, 700, { l: 5, op: 0.85 }) +
+      (d.hol ? sv(28, 58, d.hol, fit(d.hol, 10, 200), c.ink, 600, { op: 0.85 }) : '') +
+      sv(27, 106, d.name, fit(d.name, 34, 200), c.ink, 600) + sv(28, 128, d.time, fit(d.time, 13, 205), c.ink, 400, { op: 0.85 }) +
+      sv(28, 172, d.user, fit(d.user, 10, 220), c.ink, 600, { l: 4, op: 0.85 }) +
+      sv(322, 172, d.abbr, fit(d.abbr, 20, 60), c.ink, 700, { a: 'end' })
+  };
+
   function cardHTML(i, opts = {}) {
     const ap = state.appearance;
     const col = colorById(opts.card || ap.card);
@@ -968,17 +1059,21 @@
     const name = dayName(tags);
     const user = (opts.name !== undefined ? opts.name : ap.name).trim();
     const el = opts.button ? 'button' : 'div';
-    const attrs = opts.button ? ` data-action="day" data-idx="${i}" aria-label="${esc(top)}: ${esc(name)}. Cambiar este día"` : '';
-    const hol = holidayOf(i);
-    return `<${el} class="tcard${tags.length > 1 ? ' two' : ''}${opts.big ? ' big' : ''}" style="--from:${col.from};--to:${col.to}"${attrs}>
+    const hol = holidayOf(i) || '';
+    const time = dayTime(tags).replace(/\n/g, ' / ');
+    const sch = tags.filter(hasSchedule);
+    const d = {
+      name, time, user: user.toLocaleUpperCase('es-ES'), hol,
+      abbr: tags.length ? tags.map((t) => t.abbr).join('·') : '–',
+      day: p.d, wd: WD_LONG[p.wd], wd3: WD_LONG[p.wd].slice(0, 3).toUpperCase(), mes: MONTHS_SHORT[p.m].toUpperCase(),
+      start: sch.length ? sch[0].start : '', end: sch.length ? sch[sch.length - 1].end : '',
+      dur: sch.length ? fmtDur(sch.reduce((s, t) => s + shiftMin(t), 0)) : ''
+    };
+    const label = `${top}${hol ? `, ${hol}` : ''}: ${name}. ${time}`;
+    const attrs = opts.button ? ` data-action="day" data-idx="${i}" aria-label="${esc(label)}. Cambiar este día"` : ` role="img" aria-label="${esc(label)}"`;
+    return `<${el} class="tcard${col.light ? ' clara' : ''}${opts.big ? ' big' : ''}" style="background:${col.muestra}"${attrs}>
       ${textureSVG(opts.texture !== undefined ? opts.texture : ap.texture)}
-      ${tauSVG(col.accent)}
-      <div class="tcard-top">${esc(top)}${hol ? ` · ${esc(hol)}` : ''}</div>
-      <div class="tcard-name">${esc(name)}</div>
-      <div class="tcard-time">${esc(dayTime(tags))}</div>
-      <div class="tcard-user">${esc(user.toLocaleUpperCase('es-ES'))}</div>
-      <div class="tcard-abbr">${tags.length ? esc(tags.map((t) => t.abbr).join('·')) : '–'}</div>
-      <span class="tcard-shine" aria-hidden="true"></span>
+      <svg class="tcard-art" viewBox="0 0 350 200" aria-hidden="true">${COMPOSICIONES[col.group](col, d)}</svg>
     </${el}>`;
   }
 
@@ -1108,7 +1203,7 @@
 
     $('#view-hoy').innerHTML = `
       <div class="card-wrap">${cardHTML(t, { button: true })}
-        <button class="card-expand" data-action="focus-open" aria-label="Ver la tarjeta a pantalla completa">${EXPAND}</button></div>
+        <button class="card-expand" data-action="focus-open" aria-label="Ver la tarjeta a pantalla completa">${EXPAND}<span>Pantalla completa</span></button></div>
       ${backupReminderHTML()}
       ${setup}
       ${carLine}
@@ -1697,16 +1792,25 @@
       </div>`;
   }
 
+  let coleccionVista = null; // colección de colores que se está mirando en Apariencia
   function aparienciaHTML() {
     const ap = state.appearance;
     const t = todayIdx();
-    const swatches = GROUPS.map((g) => `
-      <h3 class="group-name">${g}</h3>
-      <div class="swatches">${CARD_COLORS.filter((c) => c.group === g).map((c) => `
+    // Con 8 colecciones se enseña una cada vez: se elige arriba y debajo salen sus colores.
+    const vista = GROUPS.includes(coleccionVista) ? coleccionVista : colorById(ap.card).group;
+    const swatches = `
+      <div class="col-grid" role="group" aria-label="Colección">${GROUPS.map((g) => {
+        const tres = CARD_COLORS.filter((c) => c.group === g).slice(0, 3);
+        return `<button class="col-opt" data-action="set-coleccion" data-id="${esc(g)}" aria-pressed="${g === vista}">
+          <span class="col-muestra" aria-hidden="true">${tres.map((c) => `<i style="background:${c.muestra}"></i>`).join('')}</span>${esc(g)}</button>`;
+      }).join('')}</div>
+      <h3 class="group-name">${esc(vista)}</h3>
+      <div class="swatches">${CARD_COLORS.filter((c) => c.group === vista).map((c) => `
         <button class="swatch" data-action="set-card" data-id="${c.id}" aria-pressed="${ap.card === c.id}">
-          <span class="swatch-dot" style="background:linear-gradient(135deg,${c.from},${c.to})"><i style="background:${c.accent}"></i></span>
+          <span class="swatch-dot" style="background:${c.muestra}"><i style="background:${c.dot}"></i></span>
           ${esc(c.name)}
-        </button>`).join('')}</div>`).join('');
+        </button>`).join('')}</div>`;
+    const fondos = FONDOS.map(([v, n]) => `<button class="fondo-opt" data-action="set-fondo" data-id="${v}" aria-pressed="${(ap.fondo || 'none') === v}"><span class="fondo-thumb" data-fondo="${v}" aria-hidden="true"></span><span>${n}</span></button>`).join('');
     const themes = THEMES.map((th) => `<button data-action="set-theme" data-id="${th.id}" aria-pressed="${ap.theme === th.id}">${th.name}</button>`).join('');
     const sizes = [[1, 'Normal'], [1.12, 'Grande'], [1.25, 'Muy grande']].map(([v, n]) => `<button data-action="font-scale" data-id="${v}" aria-pressed="${ap.fontScale === v}">${n}</button>`).join('');
     const group = colorById(ap.card).group;
@@ -1715,13 +1819,14 @@
       <div class="panel">
         <label class="field" style="margin-top:0"><span>Nombre grabado en la tarjeta</span>
           <input class="input" id="userName" type="text" maxlength="28" autocomplete="off" placeholder="Á. García" value="${esc(ap.name)}"></label>
-        <label class="switch"><span>Brillo de la tarjeta al mover el móvil</span><input type="checkbox" id="tiltToggle" ${ap.tilt ? 'checked' : ''}></label>
         <label class="switch"><span>Abrir Hoy con la tarjeta a pantalla completa</span><input type="checkbox" id="hoyFullToggle" ${ap.hoyFull ? 'checked' : ''}></label>
       </div>
       <div class="panel">
         <h2 class="label">Tema</h2>
         <div class="seg full" role="group" aria-label="Tema">${themes}</div>
         <p class="hint">Pure noir usa negro puro: en pantallas OLED ahorra batería.</p>
+        <h2 class="label" style="margin-top:18px">Fondo de pantalla</h2>
+        <div class="fondo-grid">${fondos}</div>
         <h2 class="label" style="margin-top:18px">Tamaño de letra</h2>
         <div class="seg full" role="group" aria-label="Tamaño de letra">${sizes}</div>
       </div>
@@ -1731,7 +1836,7 @@
         <div class="tex-grid">${TEXTURES.map((x) => {
           const col = colorById(ap.card);
           return `<button class="tex-opt" data-action="set-texture" data-id="${x.id}" aria-pressed="${ap.texture === x.id}">
-            <span class="tex-thumb" style="background:linear-gradient(135deg,${col.from},${col.to})">${textureSVG(x.id, 'tex-svg')}</span>
+            <span class="tex-thumb${col.light ? ' clara' : ''}" style="background:${col.muestra}">${textureSVG(x.id, 'tex-svg')}</span>
             <span>${esc(x.name)}</span></button>`;
         }).join('')}</div>
       </div>
@@ -1853,11 +1958,11 @@
     const col = colorById(ap.card);
     const root = document.documentElement;
     root.dataset.theme = th.id;
+    root.dataset.fondo = ap.fondo || 'none';
     root.style.setProperty('--tint', rgba(col.from, th.tint));
     root.style.setProperty('--accent', col.accent);
     root.style.setProperty('--on-accent', inkOn(col.accent));
     root.style.zoom = ap.fontScale === 1 ? '' : String(ap.fontScale);
-    root.classList.toggle('no-tilt', !ap.tilt);
     const meta = $('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', th.meta);
   }
@@ -2198,8 +2303,12 @@
     const tag = id ? tagById(id) : { id: null, name: '', abbr: '', color: TAG_PALETTE[state.tags.length % TAG_PALETTE.length], start: '08:00', end: '15:00', icon: null };
     const sched = id ? hasSchedule(tag) : true;
     const is24 = sched && tag.start === tag.end;
-    const palette = Object.entries(TAG_PALETTES).map(([g, cols]) => `<div class="pal-group"><span>${g}</span><div class="color-pick">${cols.map((c) =>
-      `<button type="button" data-action="tag-color" data-color="${c}" style="background:${c}" aria-label="Color ${c}" aria-pressed="${c === tag.color}"></button>`).join('')}</div></div>`).join('');
+    const grupoHTML = ([g, cols]) => `<div class="pal-group"><span>${g}</span><div class="color-pick">${cols.map((c) =>
+      `<button type="button" data-action="tag-color" data-color="${c}" style="background:${c}" aria-label="Color ${c}" aria-pressed="${c === tag.color}"></button>`).join('')}</div></div>`;
+    const todas = Object.entries(TAG_PALETTES);
+    const esBase = ([g]) => GRUPOS_BASE.includes(g) || g === 'Neutros';
+    const palette = todas.filter(esBase).map(grupoHTML).join('') +
+      `<details class="mas-paletas"><summary>Más colecciones</summary>${todas.filter((x) => !esBase(x)).map(grupoHTML).join('')}</details>`;
     const icons = `<button type="button" class="icon-opt" data-action="tag-icon" data-icon="" aria-pressed="${!tag.icon}">Letras</button>` +
       Object.keys(TAG_ICONS).map((k) => `<button type="button" class="icon-opt" data-action="tag-icon" data-icon="${k}" aria-pressed="${tag.icon === k}" aria-label="${ICON_NAMES[k]}" title="${ICON_NAMES[k]}">${iconSVG(k, 'ii')}</button>`).join('');
     openSheet(`
@@ -2378,6 +2487,7 @@
   async function unlockWithPin(pin) {
     const sec = loadSec();
     if (!sec) return null;
+    if (sec.hash) return migrarPinAntiguo(pin, sec);
     try {
       const key = await derivarClavePin(pin, unb64(sec.salt), sec.iter);
       const raw = localStorage.getItem(STORE_ENC_KEY);
@@ -2385,6 +2495,23 @@
       const datos = normalize(await descifrarEstado(JSON.parse(raw), key));
       return datos ? { key, data: datos } : null;
     } catch (e) { return null; } // PIN incorrecto o datos dañados: el descifrado falla (autenticación de AES-GCM)
+  }
+  /** PIN de la 1.3 o la 1.4: solo se guardaba su huella y los datos estaban en claro. Si el PIN es
+      correcto, los datos se cifran con él y se guarda el formato nuevo. El texto en claro se borra
+      lo último, así que un corte a medias no pierde nada. */
+  async function migrarPinAntiguo(pin, sec) {
+    try {
+      const base = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+      const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: unb64(sec.salt), iterations: sec.iter }, base, 256);
+      if (b64(new Uint8Array(bits)) !== sec.hash) return null;
+      const datos = loadPlain();
+      const salt = randomBytes(16);
+      const key = await derivarClavePin(pin, salt, ITER_PIN);
+      localStorage.setItem(STORE_ENC_KEY, JSON.stringify(await cifrarEstado(datos, key)));
+      localStorage.setItem(SEC_KEY, JSON.stringify({ salt: b64(salt), iter: ITER_PIN, len: sec.len || pin.length, lockAfter: sec.lockAfter || 0 }));
+      localStorage.removeItem(STORE_KEY);
+      return { key, data: datos };
+    } catch (e) { return null; }
   }
   async function checkPin(pin) { return !!(await unlockWithPin(pin)); }
 
@@ -2668,6 +2795,11 @@
   // Solo guarda qué versión has visto (no son datos tuyos), por eso va aparte y sin cifrar.
   const NEWS_KEY = 'tau.novedades';
   const NOVEDADES = [
+    ['estrella', 'Tarjetas nuevas', 'Diseño sobrio, sin dibujos, y cuatro colecciones más: Japón, Desierto, Glaciar y Metales. En Ajustes → Apariencia.'],
+    ['casa', 'Fondos de pantalla', 'Aurora, halo y grano de papel, también en Ajustes → Apariencia.'],
+    ['escudo', 'PIN que protege tus datos', 'El PIN cifra lo guardado en el móvil. Si ya tenías uno, sigue siendo el mismo.'],
+    ['casa', 'Sin brillo ni permisos', 'La tarjeta queda fija y Tau ya no pide permiso para el movimiento del teléfono.'],
+    ['libro', 'Varios meses a la vez', 'En Mes puedes ver 1, 2 o 3 meses seguidos.'],
     ['reloj', 'Cuenta atrás', 'En Hoy: cuántos turnos te quedan para librar, cuánto falta para tus vacaciones y para las fechas que tú añadas (un viaje, un examen…).'],
     ['estrella', '¿Cuándo libramos juntos?', 'Con los turnos que te han enviado compañeros o tu familia, Tau te dice qué días libráis a la vez, y cuántos caen en fin de semana.'],
     ['casa', 'Cierra las ventanas deslizando', 'Las hojas que se abren desde abajo (un día, una etiqueta, un ajuste…) se cierran deslizándolas hacia abajo, sin buscar «Cancelar».'],
@@ -2725,7 +2857,8 @@
     } else {
       body = `<h2>Elige tu tarjeta</h2>
         <div class="wel-preview">${cardHTML(todayIdx(), { card: welcome.card })}</div>
-        <div class="wel-colors">${CARD_COLORS.map((c) => `<button data-action="wel-card" data-id="${c.id}" aria-pressed="${welcome.card === c.id}" aria-label="${esc(c.name)}" style="background:linear-gradient(135deg,${c.from},${c.to})"></button>`).join('')}</div>
+        <p class="hint">Hay 4 colecciones más en Ajustes → Apariencia.</p>
+        <div class="wel-colors">${CARD_COLORS.filter((c) => GRUPOS_BASE.includes(c.group)).map((c) => `<button data-action="wel-card" data-id="${c.id}" aria-pressed="${welcome.card === c.id}" aria-label="${esc(c.name)}" style="background:${c.muestra}"></button>`).join('')}</div>
         <p class="hint">Puedes activar un PIN y cambiar el tema en Ajustes.</p>`;
     }
     $('#welcomeBody').innerHTML = `${body}
@@ -2738,40 +2871,9 @@
     const st = $('#welStart'); if (st && isValidKey(st.value)) state.pattern.start = st.value;
   }
 
-  /* ================= Relieve de la tarjeta ================= */
-
-  let tiltAsked = false, tiltRAF = null, tiltVals = null;
-  function setTilt(x, y) {
-    // x, y entre -1 y 1
-    tiltVals = [x, y];
-    if (tiltRAF) return;
-    tiltRAF = requestAnimationFrame(() => {
-      tiltRAF = null;
-      const [tx, ty] = tiltVals;
-      const r = document.documentElement.style;
-      r.setProperty('--gx', `${(50 + tx * 40).toFixed(1)}%`);
-      r.setProperty('--gy', `${(40 + ty * 40).toFixed(1)}%`);
-      r.setProperty('--ry', `${(tx * 5).toFixed(2)}deg`);
-      r.setProperty('--rx', `${(-ty * 5).toFixed(2)}deg`);
-    });
-  }
-  function onOrientation(e) {
-    if (!state.appearance.tilt || reducedMotion() || e.gamma === null) return;
-    const x = Math.max(-1, Math.min(1, (e.gamma || 0) / 30));
-    const y = Math.max(-1, Math.min(1, ((e.beta || 45) - 45) / 30));
-    setTilt(x, y);
-  }
-  function askTiltPermission() {
-    if (tiltAsked || !state.appearance.tilt) return;
-    tiltAsked = true;
-    const D = window.DeviceOrientationEvent;
-    if (D && typeof D.requestPermission === 'function') D.requestPermission().catch(() => {});
-  }
-
   /* ================= Eventos ================= */
 
   document.addEventListener('click', async (e) => {
-    askTiltPermission();
     const el = e.target.closest('[data-action]');
     if (!el) return;
     const a = el.dataset.action;
@@ -2798,6 +2900,7 @@
         break;
       case 'close-sheet': closeSheet(); break;
       // 2.0 · Libramos juntos, cuenta atrás y novedades
+      case 'set-coleccion': coleccionVista = id; render(); break;
       case 'juntos-con': juntosCon = id; render(); break;
       case 'juntos-mas': openJuntosSheet(); break;
       case 'cd-new': openCountdownSheet(null); break;
@@ -2968,6 +3071,7 @@
       case 'update-now': applyUpdate(); break;
       case 'update-later': updateDismissed = true; $('#update').hidden = true; break;
       case 'update-check': checkUpdates(); break;
+      case 'set-fondo': if (FONDOS.some((x) => x[0] === id)) { state.appearance.fondo = id; save(); applyTheme(); render(); } break;
       case 'set-texture': if (TEXTURES.some((x) => x.id === id)) { state.appearance.texture = id; save(); render(); } break;
       case 'set-theme': state.appearance.theme = THEMES.some((t) => t.id === id) ? id : 'dark'; save(); render(); break;
       case 'font-scale': state.appearance.fontScale = [1, 1.12, 1.25].includes(Number(id)) ? Number(id) : 1; save(); render(); break;
@@ -3089,11 +3193,7 @@
       else t.value = state.pattern.start;
     } else if (t.id === 'specialLink') { state.special.link = t.checked; save(); render(); }
     else if (t.dataset && t.dataset.hol) { state.holidays[t.dataset.hol] = t.checked; save(); render(); }
-    else if (t.id === 'tiltToggle') {
-      state.appearance.tilt = t.checked; save();
-      if (t.checked) { tiltAsked = false; askTiltPermission(); } else setTilt(0, 0);
-      applyTheme();
-    } else if (t.id === 'hoyFullToggle') { state.appearance.hoyFull = t.checked; save(); }
+    else if (t.id === 'hoyFullToggle') { state.appearance.hoyFull = t.checked; save(); }
     else if (t.id === 'importFile' && t.files && t.files[0]) importFile(t.files[0]);
     else if (t.closest && t.closest('#tagForm')) updateDurHint();
     else if (t.closest && t.closest('#fillForm')) updateFillHint();
@@ -3144,16 +3244,6 @@
     lastTouch = now;
   }, { passive: false });
   document.addEventListener('gesturestart', (e) => e.preventDefault());
-
-  /* Relieve: inclinación del móvil o, en el ordenador, el ratón sobre la tarjeta. */
-  window.addEventListener('deviceorientation', onOrientation);
-  document.addEventListener('pointermove', (e) => {
-    if (e.pointerType !== 'mouse' || !state.appearance.tilt || reducedMotion()) return;
-    const card = e.target.closest && e.target.closest('.tcard');
-    if (!card) return;
-    const r = card.getBoundingClientRect();
-    setTilt(((e.clientX - r.left) / r.width) * 2 - 1, ((e.clientY - r.top) / r.height) * 2 - 1);
-  });
 
   window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installPrompt = e; if (current === 'ajustes') render(); });
   window.addEventListener('appinstalled', () => { installPrompt = null; if (current === 'ajustes') render(); toast('Tau instalada'); });

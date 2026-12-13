@@ -3,11 +3,11 @@
    IMPORTANTE: en cada versión nueva hay que cambiar VERSION; así el móvil detecta la actualización. */
 'use strict';
 
-const VERSION = 'tau-2.0.0';
+const VERSION = 'tau-2.1';
 // Imprescindibles: si falta alguno, la instalación del modo sin conexión falla y se reintenta.
 const CORE = ['./', './index.html', './styles.css', './app.js', './theme.js', './manifest.webmanifest'];
 // Opcionales: si alguno falta en el servidor, la app sigue funcionando.
-const EXTRA = ['./jakarta-latin.woff2', './jakarta-latin-ext.woff2', './icon.svg', './tau-favicon-48.png',
+const EXTRA = ['./jakarta-latin.woff2', './jakarta-latin-ext.woff2', './icon.svg', './grano.svg', './tau-favicon-48.png',
                './tau-icon-192.png', './tau-icon-512.png', './tau-maskable-512.png', './tau-apple-180.png'];
 
 self.addEventListener('install', (event) => {
