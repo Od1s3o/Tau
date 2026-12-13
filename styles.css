@@ -800,3 +800,50 @@ html[data-theme="light"][data-fondo="grano"] body::before, [data-theme="light"] 
 .fondo-opt { background: none; border: 0; padding: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; text-align: center; line-height: 1.25; }
 .fondo-opt .fondo-thumb { display: block; width: 100%; aspect-ratio: 3 / 4; border-radius: 10px; border: 1px solid var(--line); background-color: var(--bg); }
 .fondo-opt[aria-pressed="true"] .fondo-thumb { outline: 2px solid var(--text); outline-offset: 2px; }
+/* ---------- 2.1.1 ---------- */
+.topbar-right { display: flex; align-items: center; gap: 6px; }
+.topbar-btn { display: grid; place-items: center; width: 34px; height: 34px; margin: -6px -8px -6px 0; border: 0; border-radius: 9px; padding: 0; background: none; color: var(--muted); }
+.topbar-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+#sheet .time-row > .field { min-width: 0; }
+#sheet .time-row .input { width: 100%; min-width: 0; }
+.tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.tools .btn { padding: 0 6px; font-size: 13px; }
+.tpl-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.tpl-row .btn { min-height: 34px; padding: 0 11px; font-size: 13px; }
+.period-row { display: grid; gap: 3px; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 11px 0; }
+.period-chips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
+.search-filters { margin: 12px 0 4px; }
+.year-step { display: flex; align-items: center; gap: 8px; }
+.res-sum { margin: 10px 0 2px; }
+.res-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 9px 0; }
+.res-row > span { display: grid; min-width: 0; }
+.res-row small { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#finderBody .label { margin: 18px 0 8px; }
+.finder-mine { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; }
+.finder-person { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.finder-person > span:first-child { display: grid; flex: 1; min-width: 0; }
+.finder-person small { color: var(--muted); font-size: 12.5px; }
+.back-days { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; }
+.back-days .btn { padding: 0 6px; font-size: 13px; }
+#finderMsg { width: 100%; resize: vertical; }
+.plan-head { margin: 16px 0 8px; }
+.plan-day { display: grid; justify-items: center; gap: 3px; min-width: 0; padding: 5px 0 6px; border: 1px solid transparent; border-radius: 8px; background: none; font-size: 12px; }
+.plan-day .chip { height: 19px; min-width: 21px; font-size: 11px; }
+.plan-day .chips2 .chip { min-width: 15px; font-size: 10px; }
+.plan-day.is-hol > .num { color: var(--danger); }
+.plan-day.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); border-color: var(--accent); }
+.plan-sum { margin-top: 12px; }
+.plan-sum .count-row { gap: 10px; }
+.plan-sum b { text-align: right; }
+.plan-sum .over { color: var(--danger); }
+/* Conteo por turnos */
+.cat-ask { width: 100%; margin-top: 10px; }
+.turn-mine { display: grid; gap: 4px; margin-top: 14px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; }
+.turn-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.turn-ask { margin: 16px 0 2px; font-weight: 600; }
+.turn-q { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.turn-q > span { display: grid; }
+.turn-q b { font-weight: 500; }
+.turn-q small { color: var(--muted); font-size: 12.5px; }
+#sheet .turn-q .input { width: 76px; flex: 0 0 76px; text-align: center; font-weight: 700; }
