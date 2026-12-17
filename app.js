@@ -3,7 +3,7 @@
 'use strict';
 (function () {
 
-  const APP_VERSION = '2.1.1';
+  const APP_VERSION = '2.2';
   const STORE_KEY = 'tau.v1';          // sin PIN: estado en claro
   const STORE_ENC_KEY = 'tau.v1.enc';  // con PIN: estado cifrado (AES-256-GCM); STORE_KEY no se usa entonces
   const SEC_KEY = 'tau.sec';
@@ -220,6 +220,7 @@
       holidays: defaultHolidays(),
       special: defaultSpecial(),
       car: defaultCar(),
+      profile: { id: 'p-' + uid(), name: 'Mi turno' }, profiles: [], // 2.2: turnos propios; el que está en uso es tags/pattern/overrides
       shared: [],
       appearance: defaultAppearance(),
       countdowns: [], // 2.0: cuentas atrás propias { id, name, date }
@@ -365,9 +366,18 @@
       if (isObj(raw.car.settled)) for (const [k, v] of Object.entries(raw.car.settled)) if (isValidKey(k) && isValidKey(v)) car.settled[k] = v;
     }
     const shared = [];
-    for (const sp of Array.isArray(raw.shared) ? raw.shared.slice(0, 6) : []) {
+    for (const sp of Array.isArray(raw.shared) ? raw.shared.slice(0, 30) : []) {
       const s = normShared(sp);
       if (s) shared.push(s);
+    }
+    const rp = isObj(raw.profile) ? raw.profile : {};
+    const profile = { id: typeof rp.id === 'string' && rp.id ? rp.id.slice(0, 40) : 'p-' + uid(), name: cleanText(rp.name, 30) || 'Mi turno' };
+    const profiles = [], profIds = new Set([profile.id]);
+    for (const x of Array.isArray(raw.profiles) ? raw.profiles.slice(0, 30) : []) {
+      if (!isObj(x) || !Array.isArray(x.tags) || typeof x.id !== 'string' || !x.id || profIds.has(x.id)) continue;
+      const n = normTags(x.tags);
+      profIds.add(x.id);
+      profiles.push({ id: x.id.slice(0, 40), name: cleanText(x.name, 30) || 'Turno', tags: n.tags, pattern: normPattern(x.pattern, n.ids), overrides: normOverrides(x.overrides, n.ids) });
     }
     const a = isObj(raw.appearance) ? raw.appearance : {};
     const appearance = {
@@ -390,7 +400,7 @@
     const countdowns = (Array.isArray(raw.countdowns) ? raw.countdowns : [])
       .filter((c) => isObj(c) && isValidKey(c.date) && cleanText(c.name, 30) && idxOf(c.date) >= todayIdx() - 31).slice(0, 12)
       .map((c) => ({ id: typeof c.id === 'string' && c.id ? c.id.slice(0, 40) : uid(), name: cleanText(c.name, 30), date: c.date }));
-    return { schema: SCHEMA, tags, pattern, overrides, notes, extras, swaps, holidays, special, car, shared, appearance, countdowns,
+    return { schema: SCHEMA, tags, pattern, overrides, notes, extras, swaps, holidays, special, car, shared, profile, profiles, appearance, countdowns,
              lastBackup: okDate(raw.lastBackup), backupSnooze: okDate(raw.backupSnooze) };
   }
   function normColorUndo(u, tags) {
@@ -429,6 +439,7 @@
       id: typeof sp.id === 'string' && sp.id ? sp.id.slice(0, 40) : 's-' + uid(),
       name: cleanText(sp.name, 24) || 'Compañero',
       tags, pattern: normPattern(sp.pattern, ids), overrides: normOverrides(sp.overrides, ids),
+      manual: sp.manual === true, origin: cleanText(sp.origin, 40), srcName: cleanText(sp.srcName, 24) || cleanText(sp.name, 24),
       importedAt: typeof sp.importedAt === 'string' ? sp.importedAt : new Date().toISOString()
     };
   }
@@ -609,7 +620,8 @@
   function juntosHTML() {
     if (!state.shared.length) {
       return `<div class="panel"><h2 class="label">¿Cuándo libramos juntos?</h2>
-        <p class="small muted" style="margin:0">Pide a un compañero o a tu familia que te envíe su turno desde su Tau (Ajustes → Datos → «Compartir mi turno») y añádelo en Ajustes → Datos → «Añadir turno recibido». Aquí verás los días que libráis a la vez.</p></div>`;
+        <p class="small muted" style="margin:0">Añade el turno de tu pareja, un familiar o un compañero y verás los días que libráis a la vez.</p>
+        <div class="btn-row"><button class="btn" data-action="goto-personas">Añadir persona</button></div></div>`;
     }
     const ids = juntosIds();
     const t = todayIdx();
@@ -1262,7 +1274,7 @@
       if (cmp) {
         const ot = sharedTags(cmp, i);
         other = `<span class="cmp">${chips(ot)}</span>`;
-        both = isOffDay(i) && ot.length > 0 && ot.every((x) => !hasSchedule(x));
+        both = isOffDay(i) && sharedOffDay(cmp, i);
       }
       const cls = (i === t ? ' is-today' : '') + (opts.dimPast && i < t ? ' is-past' : '') + (holidayOf(i) ? ' is-hol' : '') + (both ? ' both-off' : '') + (cmp ? ' has-cmp' : '');
       cells += `<button class="mday${cls}" style="${bg}" data-action="day" data-idx="${i}" aria-label="${esc(dayLabel(i))}">
@@ -1373,19 +1385,12 @@
     const cmpId = state.appearance.compare;
     const cmp = cmpId ? sharedById(cmpId) : null;
     let compareHTML = '';
-    if (state.shared.length) {
-      const opts = [`<button data-action="compare" data-id="" aria-pressed="${!cmp}">Solo yo</button>`]
-        .concat(state.shared.map((s) => `<button data-action="compare" data-id="${esc(s.id)}" aria-pressed="${cmp && cmp.id === s.id}">${esc(s.name)}</button>`)).join('');
-      let together = '';
-      if (cmp) {
-        const days = [];
-        for (let i = first; i < next; i++) {
-          const ot = sharedTags(cmp, i);
-          if (isOffDay(i) && ot.length && ot.every((x) => !hasSchedule(x))) days.push(partsOf(i).d);
-        }
-        together = `<p class="hint">Libres los dos: ${days.length ? `<b class="num">${days.length}</b> ${days.length === 1 ? 'día' : 'días'} (${days.join(', ')})` : 'ningún día en este periodo'}. La fila pequeña de cada día es el turno de ${esc(cmp.name)}.</p>`;
-      }
-      compareHTML = `<div class="panel"><h2 class="label">Comparar con</h2><div class="seg seg-wrap" role="group" aria-label="Comparar con">${opts}</div>${together}</div>`;
+    if (cmp) {
+      const off = [];
+      for (let i = first; i < next; i++) if (isOffDay(i) && sharedOffDay(cmp, i)) off.push(i);
+      const list = off.map((i) => (n > 1 ? `${partsOf(i).d} ${MONTHS_SHORT[partsOf(i).m]}` : partsOf(i).d)).join(', ');
+      compareHTML = `<div class="cmp-key"><span><i class="k-me"></i>Grande: tú</span><span><i class="k-ot"></i>Pequeño: ${esc(cmp.name)}</span><span><i class="k-both"></i>Libráis los dos</span></div>
+        <div class="panel"><h2 class="label">Libráis juntos</h2>${off.length ? `<b class="num">${days(off.length)}</b><span class="muted"> · ${list}</span>` : '<span class="muted">Ningún día en este periodo.</span>'}</div>`;
     }
     const titleHTML = n === 1
       ? `${MONTHS[m]} <button class="year-link num" data-action="goto-year" data-y="${y}" aria-label="Ver el año ${y}">${y}</button>`
@@ -1419,12 +1424,13 @@
           <button data-action="mes-range" data-n="3" aria-pressed="${n === 3}">3 meses</button>
         </div>
       </div>
+      ${compareBarHTML(cmp)}
       <div class="swipe-area">${grids}</div>
+      ${compareHTML}
       <div class="btn-row">
         <button class="btn" data-action="fill-open">Rellenar varios días</button>
         <button class="btn" data-action="print-month">Imprimir o PDF</button>
       </div>
-      ${compareHTML}
       ${notesListHTML(first, next, notesLabel)}
       <div class="panel">
         <div class="kv">
@@ -1904,7 +1910,8 @@
         <div class="info"><div>${esc(tag.name)}</div><div class="num">${esc(scheduleText(tag))}${endsNextDay(tag) && shiftMin(tag) < 1440 ? ' · termina al día siguiente' : ''}</div></div>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
       </button>`).join('');
-    return `
+    if (turnoSub === 'otros') return turnoTabsHTML() + personasHTML();
+    return ` ${turnoTabsHTML()}${misTurnosHTML()}
       <div class="panel">
         <h2 class="label">Turno fijo</h2>
         <div class="cycle">${cycle}</div>
@@ -2002,8 +2009,6 @@
     const offline = 'serviceWorker' in navigator && navigator.serviceWorker.controller ? 'Disponible sin conexión.' : 'Preparando el modo sin conexión…';
     const sec = loadSec();
     const lockTxt = sec ? ({ 0: 'al salir de la app', 60: 'tras 1 minuto fuera', 300: 'tras 5 minutos fuera' }[sec.lockAfter] || 'al salir de la app') : '';
-    const shared = state.shared.map((s) => `<div class="count-row"><span>${esc(s.name)}<br><span class="small muted">Recibido el ${esc(fmtWhen(s.importedAt))}</span></span>
-      <span class="nav-btns"><button class="btn btn-ghost" data-action="shared-use" data-id="${esc(s.id)}">Usar como mío</button><button class="btn btn-ghost" data-action="shared-del" data-id="${esc(s.id)}">Quitar</button></span></div>`).join('');
     return `
       <div class="panel"><h2 class="label">Instalar la app</h2>${installHTML()}</div>
       <div class="panel">
@@ -2023,15 +2028,9 @@
         <div class="row-between"><span>Última copia</span><span class="muted num" id="lastBackup">${esc(last)}</span></div>
         <div class="btn-row">
           <button class="btn btn-primary" data-action="export">Exportar copia</button>
-          <button class="btn" data-action="import">Importar archivo</button>
+          <button class="btn" data-action="import">Importar copia</button>
         </div>
-        <p class="hint">Los datos se guardan solo en este dispositivo. Exporta una copia (archivo JSON) para conservarlos o pasarlos a otro móvil; puedes cifrarla con contraseña. Importar una copia sustituye todos los datos actuales. Tau te recordará hacer una copia cada ${BACKUP_DAYS} días.</p>
-      </div>
-      <div class="panel">
-        <h2 class="label">Compartir turno</h2>
-        <p style="margin:0">Envía tu turno a un compañero o a tu familia para comparar calendarios. Solo incluye las etiquetas, el turno fijo y, si quieres, los cambios de día: nunca notas, horas extra ni coche.</p>
-        <div class="btn-row"><button class="btn" data-action="share-open">Compartir mi turno</button><button class="btn" data-action="import">Añadir turno recibido</button></div>
-        ${shared ? `<h3 class="sub-label">Turnos recibidos</h3>${shared}<p class="hint">Compáralos en la pestaña Mes.</p>` : ''}
+        <p class="hint">Los datos se guardan solo en este dispositivo. Exporta una copia (archivo JSON) para conservarlos o pasarlos a otro móvil; puedes cifrarla con contraseña. Importar una copia sustituye todos los datos actuales; para añadir el turno de otra persona, usa Ajustes → Turno → Otra persona. Tau te recordará hacer una copia cada ${BACKUP_DAYS} días.</p>
       </div>
       <div class="panel">
         <h2 class="label">Aviso legal</h2>
@@ -2568,12 +2567,14 @@
     ['cinco', '5 × 5', ['m', 'm', 'm', 'm', 'm', 'l', 'l', 'l', 'l', 'l']],
     ['corto', 'M-T-N', ['m', 't', 'n', 'l', 'l']],
     ['guardia', '24 × 72', ['g', 'l', 'l', 'l']],
-    ['oficina', 'Oficina', ['m', 'm', 'm', 'm', 'm', 'l', 'l']]
+    ['oficina', 'Lunes a viernes', ['m', 'm', 'm', 'm', 'm', 'l', 'l']]
   ];
-  function templateCycle(id, startKey) {
+  function templateCycle(id, startKey, tags) {
     const tpl = PLANTILLAS.find((x) => x[0] === id);
     if (!tpl) return null;
-    const find = (ab) => tagById(ab) || state.tags.find((t) => t.abbr.toLowerCase() === ab);
+    const list = tags || state.tags;
+    const work = tags && id === 'oficina' ? tags.find((t) => normName(t.name) === 'trabajo') : null;
+    const find = (ab) => (ab === 'm' && work) || list.find((t) => t.id === ab) || list.find((t) => t.abbr.toLowerCase() === ab);
     let ids = tpl[2].map((ab) => (find(ab) || {}).id);
     if (ids.some((x) => !x)) return null;
     if (id === 'oficina') { const wd = partsOf(idxOf(startKey)).wd; ids = ids.map((_, k) => ids[(k + wd) % 7]); }
@@ -2650,6 +2651,263 @@
     const prev = state.pattern.cycle;
     state.pattern.cycle = cyc; save(); render();
     toast('Plantilla aplicada', { label: 'Deshacer', fn: () => { state.pattern.cycle = prev; save(); render(); } });
+  }
+
+  /* ================= 2.2 · Mis turnos y turnos de otras personas ================= */
+
+  /* Tu turno en uso vive en state.tags / pattern / overrides. Los demás turnos tuyos esperan en
+     state.profiles. Los de otras personas van aparte, en state.shared: nada de lo que se haga con
+     ellos escribe en tu turno. */
+  const MAX_TURNOS = 30;
+  const copyOf = (o) => JSON.parse(JSON.stringify(o));
+  const days = (n) => `${n} ${n === 1 ? 'día' : 'días'}`;
+  let turnoSub = 'mio'; // 'mio' | 'otros'
+  let importTarget = 'todo'; // a dónde va el archivo: 'mio', 'persona' o 'todo' (copia completa)
+
+  function uniqueName(name, taken) {
+    const used = new Set(taken.map(normName));
+    if (!used.has(normName(name))) return name;
+    let n = 2;
+    while (used.has(normName(`${name} (${n})`))) n++;
+    return `${name} (${n})`;
+  }
+  function currentProfile() {
+    return { id: state.profile.id, name: state.profile.name, tags: state.tags, pattern: state.pattern, overrides: state.overrides };
+  }
+  const myTurnoNames = (exceptId) => [state.profile].concat(state.profiles).filter((p) => p.id !== exceptId).map((p) => p.name);
+  /** Cambia de turno propio: el actual se guarda entero y el elegido pasa a estar en uso. */
+  function useProfile(id) {
+    const k = state.profiles.findIndex((p) => p.id === id);
+    if (k < 0) return;
+    const next = state.profiles[k];
+    state.profiles[k] = copyOf(currentProfile());
+    state.profile = { id: next.id, name: next.name };
+    state.tags = next.tags; state.pattern = next.pattern; state.overrides = next.overrides;
+    state.appearance.colorUndo = null;
+    save(); render(); toast(`En uso: ${next.name}`);
+  }
+
+  const cycleChips = (cycle, tags) => `<span class="period-chips">${cycle.slice(0, 14).map((ids) => chips(ids.map((x) => tags.find((t) => t.id === x)).filter(Boolean))).join('')}</span>`;
+  function turnoTabsHTML() {
+    const tab = (id, a, b) => `<button data-action="turno-sub" data-id="${id}" aria-pressed="${turnoSub === id}">${a}<small>${b}</small></button>`;
+    return `<div class="seg full turno-tabs" role="group" aria-label="De quién es el turno">${tab('mio', 'Tu turno', 'principal')}${tab('otros', 'Otra persona', 'comparador')}</div>`;
+  }
+  function misTurnosHTML() {
+    const all = [currentProfile()].concat(state.profiles).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+    const rows = all.map((p) => {
+      const on = p.id === state.profile.id, n = p.pattern.cycle.length;
+      return `<div class="turno-row${on ? ' on' : ''}">
+        <button class="turno-main" data-action="profile-use" data-id="${esc(p.id)}" aria-pressed="${on}">
+          <span class="dot-radio" aria-hidden="true"></span>
+          <span class="turno-info"><b>${esc(p.name)}</b><small>${on ? 'En uso · ' : ''}${n ? `ciclo de ${days(n)}` : 'sin ciclo todavía'}</small>${cycleChips(p.pattern.cycle, p.tags)}</span></button>
+        <button class="btn btn-ghost" data-action="profile-edit" data-id="${esc(p.id)}" aria-label="Editar ${esc(p.name)}">Editar</button></div>`;
+    }).join('');
+    return `<div class="panel">
+      <h2 class="label">Tu turno (principal)</h2>
+      <p class="small muted" style="margin:0 0 6px">Elige cuál usas. Solo tú lo cambias: los turnos de otras personas no lo tocan.</p>
+      ${rows}
+      <div class="btn-row">
+        <button class="btn btn-primary" data-action="profile-new">Nuevo turno</button>
+        <button class="btn" data-action="share-open">Exportar</button>
+        <button class="btn" data-action="profile-import">Importar</button>
+      </div>
+      <p class="hint">Cada turno guarda su ciclo, sus etiquetas y sus días cambiados. Las notas, las horas extra y tus días de vacaciones son comunes.</p>
+    </div>
+    <h2 class="turno-edit-title">Ajustar «${esc(state.profile.name)}»</h2>`;
+  }
+  function openProfileSheet(id) {
+    const p = id ? [state.profile].concat(state.profiles).find((x) => x.id === id) : null;
+    if (id && !p) return;
+    const active = !!p && p.id === state.profile.id;
+    openSheet(`
+      <h2 class="sheet-title" id="sheetTitle">${p ? 'Editar turno' : 'Nuevo turno tuyo'}</h2>
+      <form id="profileForm" novalidate>
+        <label class="field"><span>Nombre</span><input class="input" name="name" maxlength="30" autocomplete="off" placeholder="Destino nuevo" value="${p ? esc(p.name) : ''}"></label>
+        ${p ? '' : `<label class="field"><span>Empezar</span><select class="input" name="base"><option value="vacio">Vacío, con mis etiquetas</option><option value="copia">Copiando el que uso ahora</option></select></label>
+        <p class="hint">Pasará a ser el turno en uso. El actual se queda guardado tal cual y puedes volver a él cuando quieras.</p>`}
+        ${active ? '<p class="hint">Es el turno en uso. Para borrarlo, elige antes otro.</p>' : ''}
+        <p class="error" id="profileError" role="alert"></p>
+        <div class="btn-row"><button type="submit" class="btn btn-primary">${p ? 'Guardar' : 'Crear'}</button><button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button>
+          ${p && !active ? `<button type="button" class="btn btn-danger" data-action="profile-del" data-id="${esc(p.id)}" style="margin-left:auto">Borrar</button>` : ''}</div>
+      </form>`, { type: 'profile', id: id || null });
+  }
+  function saveProfile(form) {
+    const id = sheetCtx.id, name = form.elements.name.value.trim().slice(0, 30);
+    const err = (t) => { $('#profileError').textContent = t; };
+    if (!name) return err('Escribe un nombre.');
+    if (myTurnoNames(id).some((n) => normName(n) === normName(name))) return err('Ya tienes un turno con ese nombre.');
+    if (id) {
+      (id === state.profile.id ? state.profile : state.profiles.find((p) => p.id === id)).name = name;
+      save(); closeSheet(); render(); toast('Turno guardado');
+      return;
+    }
+    if (state.profiles.length >= MAX_TURNOS) return err(`Has llegado al máximo de ${MAX_TURNOS + 1} turnos.`);
+    const same = form.base.value === 'copia';
+    const p = { id: 'p-' + uid(), name, tags: copyOf(state.tags), pattern: same ? copyOf(state.pattern) : { cycle: [], start: todayKey(), periods: [] }, overrides: same ? copyOf(state.overrides) : {} };
+    state.profiles.push(p);
+    closeSheet(); useProfile(p.id);
+  }
+  async function deleteProfile(id) {
+    const p = state.profiles.find((x) => x.id === id);
+    if (!p) return;
+    const ok = await confirmDialog({ title: `¿Borrar «${p.name}»?`, text: 'Se borran su ciclo, sus etiquetas y sus días cambiados. Tu turno en uso no cambia.', ok: 'Borrar', danger: true });
+    if (!ok) return;
+    state.profiles = state.profiles.filter((x) => x.id !== id);
+    save(); closeSheet(); render(); toast('Turno borrado');
+  }
+
+  function personasHTML() {
+    const rows = state.shared.map((s) => {
+      const on = state.appearance.compare === s.id;
+      return `<div class="turno-row${on ? ' on' : ''}">
+        <div class="turno-main"><span class="turno-info"><b>${esc(s.name)}</b><small>${s.manual ? 'Creado por ti' : `Recibido el ${esc(fmtWhen(s.importedAt))}`} · ciclo de ${days(s.pattern.cycle.length)}</small>${cycleChips(s.pattern.cycle, s.tags)}</span></div>
+        <span class="turno-acts"><button class="btn${on ? ' btn-primary' : ''}" data-action="person-compare" data-id="${esc(s.id)}" aria-pressed="${on}">${on ? 'Comparando' : 'Comparar'}</button>
+        <button class="btn btn-ghost" data-action="person-edit" data-id="${esc(s.id)}" aria-label="Editar ${esc(s.name)}">Editar</button></span></div>`;
+    }).join('');
+    return `<div class="panel">
+      <h2 class="label">Turno de otra persona (comparador)</h2>
+      <p class="small muted" style="margin:0 0 6px">Tu pareja, tus padres, un amigo… Crea su turno o importa el que te envíen. Se compara con una persona a la vez, en Mes.</p>
+      ${rows || '<p class="muted" style="margin:12px 0 0">Todavía no hay nadie.</p>'}
+      <div class="btn-row"><button class="btn btn-primary" data-action="person-new">Crear turno</button><button class="btn" data-action="person-import">Importar turno</button></div>
+      <p class="hint">Para que te pasen el suyo: en su Tau, Ajustes → Turno → Tu turno → «Exportar».</p>
+    </div>`;
+  }
+  /** Etiquetas para un turno creado a mano: las tuyas, más «Trabajo» y «Libre» si faltan. */
+  function personTags() {
+    const tags = copyOf(state.tags).slice(0, 58);
+    if (!tags.some((t) => normName(t.name) === 'trabajo')) tags.unshift({ id: 'x-trabajo', name: 'Trabajo', abbr: 'TR', color: '#5F7FA8', start: '08:00', end: '15:00', icon: null });
+    if (!tags.some((t) => !hasSchedule(t) && normName(t.name) === 'libre')) tags.splice(1, 0, { id: 'x-libre', name: 'Libre', abbr: 'L', color: '#6B8F5E', start: null, end: null, icon: null });
+    return tags;
+  }
+  function personCycleHTML(d) {
+    return d.pattern.cycle.length
+      ? d.pattern.cycle.map((ids, k) => `<button type="button" class="cycle-item" data-action="person-remove" data-pos="${k}" aria-label="Quitar el día ${k + 1}">${chips(ids.map((x) => d.tags.find((t) => t.id === x)).filter(Boolean), 'chip-lg', true)}<span class="pos num">${k + 1}</span></button>`).join('')
+      : '<span class="cycle-empty">Elige una plantilla o añade jornadas.</span>';
+  }
+  function openPersonSheet(id) {
+    const s = id ? sharedById(id) : null;
+    const draft = s ? copyOf(s) : { id: null, name: '', manual: true, tags: personTags(), pattern: { cycle: [], start: todayKey(), periods: [] }, overrides: {} };
+    const builder = draft.manual ? `
+        <div class="field"><span>Plantillas</span>${tplButtons('person-tpl')}</div>
+        <div class="field"><span>Ciclo (toca un día para quitarlo)</span><div class="cycle" id="personCycle">${personCycleHTML(draft)}</div></div>
+        <div class="field"><span>Añadir al final</span><div class="add-tags">${draft.tags.map((t) => `<button type="button" class="add-tag" data-action="person-add" data-id="${esc(t.id)}">${chip(t)}${esc(t.name)}</button>`).join('')}</div></div>
+        <label class="field"><span>Primer día del ciclo</span><input class="input" type="date" name="start" value="${esc(draft.pattern.start)}"></label>`
+      : `<p class="hint">Recibido el ${esc(fmtWhen(draft.importedAt))}. Si cambia su turno, pídele que te lo envíe otra vez e impórtalo: se actualiza aquí.</p>`;
+    openSheet(`
+      <h2 class="sheet-title" id="sheetTitle">${s ? 'Editar turno de otra persona' : 'Turno de otra persona'}</h2>
+      <form id="personForm" novalidate>
+        <label class="field"><span>Nombre</span><input class="input" name="name" maxlength="24" autocomplete="off" placeholder="Mi pareja" value="${esc(draft.name)}"></label>
+        ${builder}
+        <p class="error" id="personError" role="alert"></p>
+        <div class="btn-row"><button type="submit" class="btn btn-primary">Guardar</button><button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button>
+          ${s ? `<button type="button" class="btn btn-danger" data-action="shared-del" data-id="${esc(s.id)}" style="margin-left:auto">Quitar</button>` : ''}</div>
+      </form>`, { type: 'person', draft });
+  }
+  function savePerson(form) {
+    const d = sheetCtx.draft, name = form.elements.name.value.trim().slice(0, 24);
+    const err = (t) => { $('#personError').textContent = t; };
+    if (!name) return err('Escribe un nombre.');
+    if (state.shared.some((x) => x.id !== d.id && normName(x.name) === normName(name))) return err('Ya tienes a alguien con ese nombre.');
+    if (d.manual) {
+      if (!d.pattern.cycle.length) return err('El ciclo está vacío: elige una plantilla o añade jornadas.');
+      if (!isValidKey(form.start.value)) return err('Pon el primer día del ciclo.');
+      d.pattern.start = form.start.value;
+    }
+    d.name = name;
+    if (d.id) state.shared = state.shared.map((x) => (x.id === d.id ? d : x));
+    else {
+      if (state.shared.length >= MAX_TURNOS) return err(`Has llegado al máximo de ${MAX_TURNOS} personas.`);
+      d.id = 's-' + uid(); d.importedAt = new Date().toISOString();
+      state.shared.push(d);
+      state.appearance.compare = d.id;
+    }
+    save(); closeSheet(); render();
+    toast(`Turno de ${name} guardado`, { label: 'Ver en Mes', fn: () => show('mes') });
+  }
+
+  function pickImport(target) { importTarget = target; $('#importFile').value = ''; $('#importFile').click(); }
+  /** Saca solo el turno de un archivo de Tau, sea un turno o una copia completa. */
+  function turnoFromFile(p) {
+    const src = isObj(p) && isObj(p.data) ? p.data : p;
+    if (!isObj(src)) return null;
+    const name = p.name || (isObj(src.appearance) && src.appearance.name) || (isObj(src.profile) && src.profile.name) || '';
+    const origin = p.origin || (isObj(src.profile) && src.profile.id) || '';
+    const sp = normShared({ name, tags: src.tags, pattern: src.pattern, overrides: src.overrides });
+    if (!sp || !(sp.pattern.cycle.length || sp.pattern.periods.length || Object.keys(sp.overrides).length)) return null;
+    sp.origin = typeof origin === 'string' ? origin.slice(0, 40) : '';
+    sp.srcName = sp.name;
+    return sp;
+  }
+  const badFile = () => confirmDialog({ title: 'No se puede importar', text: 'El archivo no contiene un turno de Tau.', ok: 'Entendido', alertOnly: true });
+  async function importMine(parsed) {
+    const sp = turnoFromFile(parsed);
+    if (!sp) { await badFile(); return; }
+    if (state.profiles.length >= MAX_TURNOS) { toast('Has llegado al máximo de turnos.'); return; }
+    state.profiles.push({ id: 'p-' + uid(), name: uniqueName(sp.name, myTurnoNames()), tags: sp.tags, pattern: sp.pattern, overrides: sp.overrides });
+    const p = state.profiles[state.profiles.length - 1];
+    save(); turnoSub = 'mio'; ajustesTab = 'turno'; show('ajustes');
+    toast(`«${p.name}» añadido a tus turnos`, { label: 'Usar', fn: () => useProfile(p.id) });
+  }
+  /** Añade el turno de otra persona. Solo sustituye a otro si es la misma persona que lo reenvía. */
+  async function importShared(parsed) {
+    const sp = turnoFromFile(parsed);
+    if (!sp) { await badFile(); return; }
+    const old = sp.origin ? state.shared.find((s) => s.origin === sp.origin && normName(s.srcName) === normName(sp.srcName)) : null;
+    if (old) { sp.id = old.id; sp.name = old.name; state.shared = state.shared.map((s) => (s.id === old.id ? sp : s)); }
+    else {
+      if (state.shared.length >= MAX_TURNOS) { toast('Has llegado al máximo de personas.'); return; }
+      sp.name = uniqueName(sp.name, state.shared.map((s) => s.name));
+      state.shared.push(sp);
+    }
+    state.appearance.compare = sp.id;
+    save(); turnoSub = 'otros'; ajustesTab = 'turno'; show('ajustes');
+    toast(`Turno de ${sp.name} ${old ? 'actualizado' : 'añadido'}`, { label: 'Ver en Mes', fn: () => show('mes') });
+  }
+  async function routeImport(parsed) {
+    const target = importTarget;
+    importTarget = 'todo';
+    if (target === 'mio') await importMine(parsed);
+    else if (target === 'persona' || (isObj(parsed) && parsed.kind === 'turno')) await importShared(parsed);
+    else await importBackupData(parsed);
+  }
+
+  /* Selector de persona, encima del calendario de Mes. */
+  function compareBarHTML(cmp) {
+    if (!state.shared.length) return '<div class="cmp-bar"><button class="btn btn-ghost" data-action="goto-personas">Comparar con otra persona</button></div>';
+    const tab = (id, name, on) => `<button data-action="compare" data-id="${esc(id)}" aria-pressed="${on}">${esc(name)}</button>`;
+    return `<div class="cmp-bar"><span class="muted small">Comparar con</span><div class="seg seg-scroll" role="group" aria-label="Comparar con">
+      ${tab('', 'Nadie', !cmp)}${state.shared.map((s) => tab(s.id, s.name, !!cmp && cmp.id === s.id)).join('')}</div></div>`;
+  }
+
+  function personAction(a, el) {
+    const c = sheetCtx, id = el.dataset.id, is = !!c && c.type === 'person';
+    const redraw = () => { $('#personCycle').innerHTML = personCycleHTML(c.draft); };
+    switch (a) {
+      case 'turno-sub': turnoSub = id === 'otros' ? 'otros' : 'mio'; render(); break;
+      case 'goto-personas': turnoSub = 'otros'; ajustesTab = 'turno'; show('ajustes'); break;
+      case 'profile-use': if (id !== state.profile.id) useProfile(id); break;
+      case 'profile-new': openProfileSheet(null); break;
+      case 'profile-edit': openProfileSheet(id); break;
+      case 'profile-del': deleteProfile(id); break;
+      case 'profile-import': pickImport('mio'); break;
+      case 'person-new': openPersonSheet(null); break;
+      case 'person-edit': openPersonSheet(id); break;
+      case 'person-import': pickImport('persona'); break;
+      case 'person-compare': state.appearance.compare = state.appearance.compare === id ? null : id; save(); if (state.appearance.compare) show('mes'); else render(); break;
+      case 'person-tpl': if (is) {
+        const field = $('#personForm').start;
+        // «Lunes a viernes» arranca en lunes, para que el ciclo se lea tal cual.
+        if (id === 'oficina') { const i = isValidKey(field.value) ? idxOf(field.value) : todayIdx(); field.value = keyOfIdx(i - partsOf(i).wd); }
+        const start = field.value;
+        const cyc = templateCycle(id, isValidKey(start) ? start : todayKey(), c.draft.tags);
+        if (!cyc) { $('#personError').textContent = 'Faltan etiquetas (M, T, N, G o L) para esa plantilla.'; break; }
+        c.draft.pattern.cycle = cyc; c.tpl = id; redraw();
+      } break;
+      case 'person-add': if (is && c.draft.pattern.cycle.length < 366) { c.draft.pattern.cycle.push([id]); c.tpl = null; redraw(); } break;
+      case 'person-remove': if (is) { c.draft.pattern.cycle.splice(Number(el.dataset.pos), 1); c.tpl = null; redraw(); } break;
+      default: return false;
+    }
+    return true;
   }
 
   /* ================= 2.1.1 · Buscar ================= */
@@ -2760,7 +3018,7 @@
     const free = state.shared.filter((s) => sharedOffDay(s, c.need));
     const busy = state.shared.filter((s) => !sharedOffDay(s, c.need));
     const people = !state.shared.length
-      ? '<p class="small muted" style="margin:0">Para saber quién libra, pide a tus compañeros su turno (su Tau → Ajustes → Datos → «Compartir mi turno») y añádelo en tus Ajustes → Datos. Mientras, puedes preparar el mensaje.</p>'
+      ? '<p class="small muted" style="margin:0">Para saber quién libra, añade su turno en Ajustes → Turno → Otra persona. Mientras, puedes preparar el mensaje.</p>'
       : `${free.map((s) => `<div class="finder-person"><span><b>${esc(s.name)}</b><small>${esc(balText(s.name))}</small></span>${chips(sharedTags(s, c.need))}<button class="btn${c.who === s.id ? ' btn-primary' : ''}" data-action="finder-who" data-id="${esc(s.id)}" aria-pressed="${c.who === s.id}">${c.who === s.id ? 'Elegido' : 'Elegir'}</button></div>`).join('') || '<p class="small muted" style="margin:0">Ninguno de tus compañeros libra ese día.</p>'}
          ${busy.length ? `<p class="hint">Trabajan o sin turno: ${esc(busy.map((s) => s.name).join(', '))}.</p>` : ''}`;
     const showBack = sp || !state.shared.length;
@@ -2953,6 +3211,7 @@
     if (t.id === 'searchQ' && c.type === 'search') { c.q = t.value; $('#searchOut').innerHTML = searchResultsHTML(); }
     else if (t.id === 'finderDate' && c.type === 'finder' && isValidKey(t.value)) { c.need = idxOf(t.value); c.who = null; c.back = null; refreshFinder(); }
     else if (t.id === 'planCat' && c.type === 'plan') { c.cat = t.value; refreshPlan(); }
+    else if (c.type === 'person' && t.name === 'start' && c.tpl === 'oficina' && isValidKey(t.value)) { c.draft.pattern.cycle = templateCycle('oficina', t.value, c.draft.tags) || c.draft.pattern.cycle; $('#personCycle').innerHTML = personCycleHTML(c.draft); }
     else if (c.type === 'period' && t.name === 'from' && c.tpl === 'oficina' && isValidKey(t.value)) { c.draft.cycle = templateCycle('oficina', t.value) || c.draft.cycle; $('#periodCycle').innerHTML = periodCycleHTML(c.draft); }
   }
 
@@ -3217,19 +3476,20 @@
 
   function openShareSheet() {
     openSheet(`
-      <h2 class="sheet-title" id="sheetTitle">Compartir mi turno</h2>
+      <h2 class="sheet-title" id="sheetTitle">Exportar «${esc(state.profile.name)}»</h2>
       <form id="shareForm" novalidate>
         <label class="field"><span>Tu nombre (lo verá quien lo reciba)</span><input class="input" name="name" maxlength="24" value="${esc(state.appearance.name)}" placeholder="Álvaro" autocomplete="off"></label>
         <label class="switch"><span>Incluir los cambios de día (vacaciones, permisos…)</span><input type="checkbox" name="ov" checked></label>
         <p class="hint">Se comparte un archivo con tus etiquetas y tu turno fijo. No incluye notas, horas extra, cambios con compañeros ni coche.</p>
         <p class="error" id="shareError" role="alert"></p>
-        <div class="btn-row"><button type="submit" class="btn btn-primary">Compartir</button><button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button></div>
+        <div class="btn-row"><button type="submit" class="btn btn-primary">Exportar</button><button type="button" class="btn btn-ghost" data-action="close-sheet">Cancelar</button></div>
       </form>`, { type: 'share' });
   }
   async function shareTurno(form) {
     const name = form.name.value.trim().slice(0, 24);
     if (!name) { $('#shareError').textContent = 'Escribe tu nombre.'; return; }
-    const payload = { app: 'Tau', kind: 'turno', version: APP_VERSION, name, exportedAt: new Date().toISOString(),
+    save(); // deja guardado el identificador del turno, para que quien lo reciba pueda actualizarlo
+    const payload = { app: 'Tau', kind: 'turno', version: APP_VERSION, name, origin: state.profile.id, exportedAt: new Date().toISOString(),
       tags: state.tags.map((t) => ({ id: t.id, name: t.name, abbr: t.abbr, color: t.color, start: t.start, end: t.end, icon: t.icon })),
       pattern: state.pattern, overrides: form.ov.checked ? state.overrides : {} };
     closeSheet();
@@ -3255,23 +3515,7 @@
         </form>`, { type: 'decrypt', parsed });
       return;
     }
-    if (isObj(parsed) && parsed.app === 'Tau' && parsed.kind === 'turno') { await importShared(parsed); return; }
-    await importBackupData(parsed);
-  }
-  async function importShared(p) {
-    const sp = normShared(Object.assign({}, p, { id: 's-' + uid(), importedAt: new Date().toISOString() }));
-    if (!sp) { await confirmDialog({ title: 'No se puede importar', text: 'El turno recibido no es válido.', ok: 'Entendido', alertOnly: true }); return; }
-    const existing = state.shared.find((s) => normName(s.name) === normName(sp.name));
-    const ok = await confirmDialog({
-      title: existing ? `¿Actualizar el turno de ${sp.name}?` : `¿Añadir el turno de ${sp.name}?`,
-      text: `Ciclo de ${sp.pattern.cycle.length} días y ${Object.keys(sp.overrides).length} días cambiados. Podrás compararlo con el tuyo en la pestaña Mes. Tus datos no cambian.`,
-      ok: existing ? 'Actualizar' : 'Añadir'
-    });
-    if (!ok) return;
-    if (existing) { sp.id = existing.id; state.shared[state.shared.indexOf(existing)] = sp; }
-    else { if (state.shared.length >= 6) state.shared.shift(); state.shared.push(sp); }
-    state.appearance.compare = sp.id;
-    save(); show('mes'); toast(`Turno de ${sp.name} añadido`);
+    await routeImport(parsed);
   }
   async function importBackupData(parsed) {
     const raw = parsed && parsed.app === 'Tau' && parsed.data ? parsed.data : parsed;
@@ -3281,7 +3525,7 @@
     const nOv = Object.keys(data.overrides).length, nNotes = Object.keys(data.notes).length;
     const ok = await confirmDialog({
       title: '¿Sustituir los datos actuales?',
-      text: `La copia (${when}) contiene ${data.tags.length} etiquetas, un ciclo de ${data.pattern.cycle.length} días, ${nOv} ${nOv === 1 ? 'día cambiado' : 'días cambiados'} y ${nNotes} ${nNotes === 1 ? 'nota' : 'notas'}.\n\nAl importarla se sustituirán todos los datos actuales de este dispositivo (el PIN se mantiene). Esta acción no se puede deshacer.`,
+      text: `La copia (${when}) contiene ${data.tags.length} etiquetas, un ciclo de ${data.pattern.cycle.length} días, ${nOv} ${nOv === 1 ? 'día cambiado' : 'días cambiados'} y ${nNotes} ${nNotes === 1 ? 'nota' : 'notas'}.\n\nSi es el turno de otra persona, cancela y añádelo en Ajustes → Turno → Otra persona. Al importarla aquí se sustituirán todos los datos actuales de este dispositivo (el PIN se mantiene). Esta acción no se puede deshacer.`,
       ok: 'Importar', danger: true
     });
     if (!ok) return;
@@ -3327,6 +3571,8 @@
   // Solo guarda qué versión has visto (no son datos tuyos), por eso va aparte y sin cifrar.
   const NEWS_KEY = 'tau.novedades';
   const NOVEDADES = [
+    ['casa', 'Tu turno y el de otras personas, separados', 'Crea o importa los turnos que quieras de tu pareja, familia o amigos: el tuyo no se toca. En Ajustes → Turno.'],
+    ['libro', 'Comparar en Mes', 'Elige con quién, encima del calendario. Tú en grande, la otra persona en pequeño.'],
     ['maleta', 'Los días se cuentan por turnos', 'Di cuánto gastas si te vas 1, 2 o 3 turnos en cada categoría. En Días.'],
     ['escudo', 'Buscador de cambios', 'Quién libra el día que necesitas y el mensaje ya escrito. En Días, o tocando un día de trabajo.'],
     ['maleta', 'Planificador de vacaciones', 'Elige las fechas y mira lo que gastas y cuántos días seguidos libras. En Días.'],
@@ -3410,10 +3656,10 @@
     const idx = el.dataset.idx !== undefined ? Number(el.dataset.idx) : null;
     const id = el.dataset.id;
     if (lock.on && !a.startsWith('pin-')) return;
-    if (featureAction(a, el)) return;
+    if (featureAction(a, el) || personAction(a, el)) return;
     switch (a) {
       case 'nav': closeSheet(); show(el.dataset.view); break;
-      case 'goto-turno': ajustesTab = 'turno'; show('ajustes'); break;
+      case 'goto-turno': turnoSub = 'mio'; ajustesTab = 'turno'; show('ajustes'); break;
       case 'ajustes-tab': ajustesTab = id; render(); break;
       case 'day': closeFocus(); openDaySheet(idx); break;
       case 'quick':
@@ -3614,27 +3860,16 @@
         }
         break;
       case 'export': openExportSheet(); break;
-      case 'import': $('#importFile').value = ''; $('#importFile').click(); break;
+      case 'import': pickImport('todo'); break;
       case 'share-open': openShareSheet(); break;
       case 'shared-del': {
         const sp = sharedById(id);
         if (!sp) break;
-        const ok = await confirmDialog({ title: `¿Quitar el turno de ${sp.name}?`, text: 'Solo se quita de este dispositivo.', ok: 'Quitar', danger: true });
+        const ok = await confirmDialog({ title: `¿Quitar el turno de ${sp.name}?`, text: 'Solo se quita de este dispositivo. Tu turno no cambia.', ok: 'Quitar', danger: true });
         if (!ok) break;
         state.shared = state.shared.filter((s) => s.id !== id);
         if (state.appearance.compare === id) state.appearance.compare = null;
-        save(); render(); toast('Turno quitado');
-        break;
-      }
-      case 'shared-use': {
-        const sp = sharedById(id);
-        if (!sp) break;
-        const ok = await confirmDialog({ title: `¿Usar el turno de ${sp.name} como tuyo?`, text: 'Se sustituyen tus etiquetas, tu turno fijo y tus cambios de día por los suyos. Tus notas, horas extra, días especiales y coche se mantienen. Esta acción no se puede deshacer.', ok: 'Usar', danger: true });
-        if (!ok) break;
-        state.tags = JSON.parse(JSON.stringify(sp.tags));
-        state.pattern = JSON.parse(JSON.stringify(sp.pattern));
-        state.overrides = JSON.parse(JSON.stringify(sp.overrides));
-        save(); show('hoy'); toast('Turno aplicado');
+        save(); closeSheet(); render(); toast('Turno quitado');
         break;
       }
       case 'pin-setup': openPinSheet(); break;
@@ -3678,7 +3913,7 @@
 
   document.addEventListener('submit', async (e) => {
     const f = e.target;
-    const handlers = { tagForm: saveTag, catForm: saveCat, carForm: saveCar, holForm: saveHol, pinForm: savePin, exportForm: exportBackup, shareForm: shareTurno, cdForm: saveCountdown, periodForm: savePeriod };
+    const handlers = { tagForm: saveTag, catForm: saveCat, carForm: saveCar, holForm: saveHol, pinForm: savePin, exportForm: exportBackup, shareForm: shareTurno, cdForm: saveCountdown, periodForm: savePeriod, profileForm: saveProfile, personForm: savePerson };
     if (handlers[f.id]) { e.preventDefault(); handlers[f.id](f); return; }
     if (f.id === 'fillForm') { e.preventDefault(); applyFill(false); return; }
     if (f.id === 'pinOffForm') {
@@ -3699,7 +3934,7 @@
       try { data = await decryptPayload(parsed, f.pass.value); }
       catch (err) { $('#decryptError').textContent = 'La contraseña no es correcta o el archivo está dañado.'; return; }
       closeSheet();
-      await importBackupData(data);
+      await routeImport(data);
     }
   });
 

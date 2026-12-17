@@ -568,8 +568,6 @@ html.focus-on, html.focus-on body { overflow: hidden; }
 .is-hol .mday-d, .is-hol .wday-d { color: var(--danger); }
 .mini-d.is-hol { box-shadow: inset 0 -2px 0 var(--danger); }
 .hol-txt { color: var(--danger); }
-.mday .cmp { display: block; transform: scale(0.78); opacity: 0.9; margin-top: -2px; }
-.mday.has-cmp { padding-bottom: 2px; }
 .mday.both-off { box-shadow: inset 0 0 0 2px #6FBF7A; }
 .seg-wrap { display: flex; flex-wrap: wrap; gap: 2px; }
 
@@ -847,3 +845,39 @@ html[data-theme="light"][data-fondo="grano"] body::before, [data-theme="light"] 
 .turn-q b { font-weight: 500; }
 .turn-q small { color: var(--muted); font-size: 12.5px; }
 #sheet .turn-q .input { width: 76px; flex: 0 0 76px; text-align: center; font-weight: 700; }
+/* ---------- 2.2 · Mis turnos, otras personas y comparador ---------- */
+.turno-tabs { margin: 12px 0; }
+.turno-tabs button { display: grid; gap: 1px; padding: 8px 6px; line-height: 1.2; }
+.turno-tabs small { font-size: 11px; font-weight: 500; opacity: 0.75; }
+.turno-row { display: flex; align-items: center; gap: 8px; padding: 11px 0; border-bottom: 1px solid var(--line); }
+.turno-main { display: flex; align-items: flex-start; gap: 11px; flex: 1; min-width: 0; padding: 0; border: 0; background: none; text-align: left; }
+.turno-info { display: grid; gap: 2px; min-width: 0; }
+.turno-info b { overflow: hidden; text-overflow: ellipsis; }
+.turno-info small { color: var(--muted); font-size: 12.5px; }
+.turno-info .chip { min-width: 20px; height: 18px; font-size: 10.5px; border-radius: 5px; }
+.turno-acts { display: grid; gap: 4px; }
+.turno-row .btn { min-height: 34px; padding: 0 11px; font-size: 13px; }
+.dot-radio { flex: 0 0 18px; height: 18px; margin-top: 2px; border-radius: 50%; border: 2px solid var(--line-strong); }
+.turno-row.on .dot-radio { border: 5px solid var(--accent); }
+.turno-edit-title { margin: 22px 2px 10px; font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+.cmp-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.cmp-bar .small { flex: 0 0 auto; }
+.cmp-bar .seg-scroll { margin: 0; min-width: 0; }
+.cmp-bar .btn-ghost { min-height: 32px; padding: 0; color: var(--accent); }
+.mday.has-cmp { aspect-ratio: auto; min-height: 74px; padding: 5px 0 0; overflow: hidden; }
+.mday.has-cmp > .chip { min-width: 30px; height: 25px; font-size: 13.5px; }
+.mday.has-cmp > .chips2 .chip { min-width: 19px; height: 23px; font-size: 11.5px; }
+.mday .cmp { display: flex; justify-content: center; align-items: center; width: 100%; min-height: 19px; background: color-mix(in srgb, var(--bg) 55%, transparent); border-top: 1px solid var(--line); }
+.mday .cmp .chip, .mday .cmp .chips2 .chip { min-width: 18px; height: 13px; font-size: 9px; border-radius: 4px; padding: 0 3px; }
+.mday .cmp .chips2 .chip { min-width: 14px; padding: 0 1px; }
+.mday.both-off .cmp { background: none; border-top-color: transparent; }
+.cmp-key { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 2px 12px; font-size: 12.5px; color: var(--muted); }
+.cmp-key span { display: flex; align-items: center; gap: 6px; }
+.cmp-key i { display: block; border-radius: 4px; background: var(--muted); }
+.k-me { width: 20px; height: 16px; }
+.k-ot { width: 12px; height: 9px; }
+/* Campos de fecha y hora: en iOS traen un ancho propio y se salían por la derecha. */
+.field { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+input.input[type="date"], input.input[type="time"] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-width: 0; max-width: 100%; margin: 0; }
+input.input::-webkit-date-and-time-value { text-align: center; min-height: 1.45em; }
+.cmp-key .k-both { width: 16px; height: 16px; background: none; box-shadow: inset 0 0 0 2px #6FBF7A; }
