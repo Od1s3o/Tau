@@ -3,7 +3,7 @@
 'use strict';
 (function () {
 
-  const APP_VERSION = '2.2';
+  const APP_VERSION = '2.2.1';
   const STORE_KEY = 'tau.v1';          // sin PIN: estado en claro
   const STORE_ENC_KEY = 'tau.v1.enc';  // con PIN: estado cifrado (AES-256-GCM); STORE_KEY no se usa entonces
   const SEC_KEY = 'tau.sec';
@@ -332,7 +332,7 @@
           ? normRule({ mode: 'work', firstX2: true, lastX2: true })
           : normRule(c.rule);
         cats.push({ id: c.id.slice(0, 40), name: cleanText(c.name, 40) || 'Sin nombre', total: Math.max(0, Math.min(366, Math.round(Number(c.total) || 0))),
-                    rule, adjust });
+                    rule, adjust, until: normUntil(c.until) });
         cids.add(c.id);
         if (cats.length >= 30) break;
       }
@@ -402,6 +402,12 @@
       .map((c) => ({ id: typeof c.id === 'string' && c.id ? c.id.slice(0, 40) : uid(), name: cleanText(c.name, 30), date: c.date }));
     return { schema: SCHEMA, tags, pattern, overrides, notes, extras, swaps, holidays, special, car, shared, profile, profiles, appearance, countdowns,
              lastBackup: okDate(raw.lastBackup), backupSnooze: okDate(raw.backupSnooze) };
+  }
+  /** Prórroga: hasta qué día del año siguiente se pueden gastar los días de cada año. */
+  function normUntil(u) {
+    const out = {};
+    if (isObj(u)) for (const [y, k] of Object.entries(u)) if (/^\d{4}$/.test(y) && isValidKey(k) && k.slice(0, 4) === String(Number(y) + 1)) out[y] = k;
+    return out;
   }
   function normColorUndo(u, tags) {
     if (!isObj(u) || !isObj(u.colors)) return null;
@@ -797,43 +803,68 @@
       Un periodo es una serie de días de trabajo marcados con la etiqueta; los días libres
       del turno fijo que hay en medio no lo cortan (irse dos turnos seguidos es un solo periodo).
       Lo corta un día de trabajo que no está marcado. */
-  function linkedCost(cat, tag, y) {
-    const a = monthStartIdx(y, 0), b = monthStartIdx(y + 1, 0), t = todayIdx();
-    const rule = cat.rule;
-    let past = 0, future = 0, days = 0, periods = 0;
+  /** Días marcados con la etiqueta entre a y b (sin incluir b), cada uno con lo que gasta. */
+  function costList(cat, tag, a, b) {
+    const rule = cat.rule, list = [];
+    let periods = 0;
     if (rule.mode === 'natural') {
-      for (let i = a; i < b; i++) if (idsFor(i).includes(tag.id)) { days++; if (i <= t) past++; else future++; }
-      return { past, future, days, periods: null };
+      for (let i = a; i < b; i++) if (idsFor(i).includes(tag.id)) list.push({ i, c: 1 });
+      return { list, periods: null };
     }
     let run = [];
     const flush = () => {
       if (!run.length) return;
       const costs = periodCosts(run, rule);
-      let inYear = false;
-      run.forEach((i, k) => {
-        if (i < a || i >= b) return;
-        inYear = true; days++;
-        if (i <= t) past += costs[k]; else future += costs[k];
-      });
-      if (inYear) periods++;
+      let inside = false;
+      run.forEach((i, k) => { if (i >= a && i < b) { inside = true; list.push({ i, c: costs[k] }); } });
+      if (inside) periods++;
       run = [];
     };
-    // Se mira un margen antes y después del año para no partir periodos que cruzan de año.
+    // Se mira un margen antes y después para no partir periodos que cruzan el límite.
     for (let i = a - 60; i < b + 60; i++) {
-      const work = isPatternWork(i);
-      if (!work) continue;
+      if (!isPatternWork(i)) continue;
       if (idsFor(i).includes(tag.id)) run.push(i); else flush();
     }
     flush();
-    return { past, future, days, periods };
+    return { list, periods };
   }
-  function catUsage(cat, y) {
+  /** Con prórroga, los días del principio de y+1 (hasta la fecha fijada) gastan primero lo que
+      le quede al año y. Devuelve lo que y se queda de y+1. */
+  function carryOut(cat, tag, y, memo) {
+    if (hasOwn(memo, y)) return memo[y];
+    let res = { total: 0, past: 0 };
+    const until = cat.until && cat.until[y];
+    if (until && y > memo.from) {
+      const own = costList(cat, tag, monthStartIdx(y, 0), monthStartIdx(y + 1, 0)).list.reduce((s, x) => s + x.c, 0);
+      const base = own - carryOut(cat, tag, y - 1, memo).total + ((cat.adjust && cat.adjust[y]) || 0);
+      let left = Math.max(0, cat.total - base);
+      const t = todayIdx();
+      for (const { i, c } of costList(cat, tag, monthStartIdx(y + 1, 0), idxOf(until) + 1).list) {
+        if (left <= 0) break;
+        const take = Math.min(c, left);
+        left -= take; res.total += take; if (i <= t) res.past += take;
+      }
+    }
+    memo[y] = res;
+    return res;
+  }
+  function linkedCost(cat, tag, y) {
+    const t = todayIdx(), memo = { from: y - 4 };
+    const own = costList(cat, tag, monthStartIdx(y, 0), monthStartIdx(y + 1, 0));
+    let past = 0, future = 0;
+    for (const { i, c } of own.list) { if (i <= t) past += c; else future += c; }
+    const inn = carryOut(cat, tag, y - 1, memo), out = carryOut(cat, tag, y, memo);
+    // Lo que se lleva el año anterior sale de los primeros días del año: casi siempre ya disfrutados.
+    const innPast = Math.min(inn.past, past);
+    past += out.past - innPast; future += (out.total - out.past) - (inn.total - innPast);
+    return { past, future, days: own.list.length, periods: own.periods, carryIn: inn.total, carryOut: out.total };
+  }  function catUsage(cat, y) {
     const tag = linkedTag(cat);
     const adjust = (cat.adjust && cat.adjust[y]) || 0;
     if (tag) {
       const c = linkedCost(cat, tag, y);
       const used = c.past + c.future + adjust;
-      return { linked: tag, used, past: c.past, future: c.future, days: c.days, periods: c.periods, adjust, left: cat.total - used };
+      return { linked: tag, used, past: c.past, future: c.future, days: c.days, periods: c.periods, adjust, left: cat.total - used, carryIn: c.carryIn, carryOut: c.carryOut };
     }
     const used = (state.special.used[cat.id] && state.special.used[cat.id][y]) || 0;
     return { linked: null, used, past: used, future: 0, days: used, periods: null, adjust: 0, left: cat.total - used };
@@ -1549,6 +1580,7 @@
           <button class="cat-name" data-action="cat-edit" data-id="${esc(cat.id)}">${esc(cat.name)}</button>
           <div class="cat-left num${u.left < 0 ? ' over' : ''}">${fmtDays(u.left)}<small> de ${cat.total}</small></div>
         </div>
+        ${prorrogaHTML(cat, u, y)}
         <div class="cat-meta">${meta}${u.left < 0 ? ` · <b style="color:var(--danger)">te pasas en ${fmtDays(-u.left)}</b>` : ''}</div>
         <div class="bar" aria-hidden="true"><span style="width:${pct.toFixed(1)}%"></span></div>
         <div class="cat-foot">${foot}</div>
@@ -1607,6 +1639,13 @@
       <p class="hint">Revisa que los totales coincidan con lo que te reconoce tu unidad. Desliza a los lados para cambiar de año.</p>`;
   }
 
+  function prorrogaHTML(cat, u, y) {
+    const lines = [];
+    const until = cat.until && cat.until[y];
+    if (until) lines.push(`Los días de ${y} se pueden gastar hasta el ${fmtShort(idxOf(until))} de ${y + 1}${u.carryOut ? `: ya gastas <b class="num">${fmtDays(u.carryOut)}</b> de esas fechas` : ''}.`);
+    if (u.carryIn) lines.push(`<b class="num">${fmtDays(u.carryIn)}</b> de los días que gastas a principios de ${y} se descuentan de ${y - 1} (prórroga).`);
+    return lines.length ? `<p class="cat-carry">${lines.join('<br>')}</p>` : '';
+  }
   function openCatSheet(id, turnos) {
     const cat = id ? catById(id) : { id: null, name: '', total: 0, rule: normRule() };
     const r = cat.rule;
@@ -1620,6 +1659,15 @@
           <input class="input" name="name" maxlength="40" required value="${esc(cat.name)}" placeholder="Asuntos particulares" autocomplete="off"></label>
         <label class="field"><span>Días al año</span>
           <input class="input num" name="total" type="number" inputmode="numeric" min="0" max="366" step="1" value="${cat.total}"></label>
+        <div class="prorroga">
+          <label class="switch"><span>Mis días de ${diasYear} se pueden gastar en ${diasYear + 1} <span class="small muted">(prórroga, opcional)</span></span>
+            <input type="checkbox" name="carry" ${cat.until && cat.until[diasYear] ? 'checked' : ''}></label>
+          <div class="prorroga-date">
+            <label class="field" style="margin-top:6px"><span>Hasta el día</span>
+              <input class="input" name="until" type="date" min="${diasYear + 1}-01-01" max="${diasYear + 1}-12-31" value="${esc((cat.until && cat.until[diasYear]) || `${diasYear + 1}-03-31`)}"></label>
+            <p class="hint" style="margin-top:6px">Lo que marques hasta ese día gasta primero lo que te quede de ${diasYear}; si ya no te queda nada, se descuenta de ${diasYear + 1} como siempre.</p>
+          </div>
+        </div>
         <h3 class="sub-label">Cuánto se gasta</h3>
         <label class="field" style="margin-top:4px"><span>Forma de contar</span>
           <select class="input" name="mode">
@@ -1672,7 +1720,11 @@
     const id = sheetCtx && sheetCtx.id;
     const rule = ruleFromForm(form);
     if (form.mode.value === 'turnos' && rule.mode !== 'turnos') { $('#catError').textContent = 'Indica cuántos días gastas si te vas 1 turno.'; return; }
+    const until = form.carry.checked ? form.until.value : '';
+    if (form.carry.checked && (!isValidKey(until) || until.slice(0, 4) !== String(diasYear + 1))) { $('#catError').textContent = `Pon hasta qué día de ${diasYear + 1} se pueden gastar, o quita la prórroga.`; return; }
     const cat = id ? catById(id) : { id: 'c-' + uid(), adjust: {} };
+    cat.until = Object.assign({}, cat.until);
+    if (until) cat.until[diasYear] = until; else delete cat.until[diasYear];
     Object.assign(cat, { name, total, rule });
     if (!id) state.special.cats.push(cat);
     // Para contar por turnos hay que marcar los días: si falta la etiqueta, se crea.
@@ -3071,7 +3123,8 @@
     const tag = linkedTag(cat);
     const mark = [];
     for (let i = a; i <= b; i++) if (cat.rule.mode === 'natural' || isPatternWork(i)) mark.push(i);
-    const years = [...new Set([partsOf(a).y, partsOf(b).y])];
+    const years = [];
+    for (let y = partsOf(a).y - 1; y <= partsOf(b).y; y++) years.push(y);
     const before = years.map((y) => catUsage(cat, y).used);
     const prev = mark.map((i) => state.overrides[keyOfIdx(i)]);
     let res;
@@ -3086,7 +3139,8 @@
         for (let i = s; i <= e; i++) if (sharedOffDay(sp, i)) n++;
         return { name: sp.name, n };
       });
-      res = { mark, spent, from: s, to: e, mates, turns: cat.rule.mode === 'turnos' && mark.length ? periodTurns(mark, cat.rule) : null };
+      const used = spent.filter((x) => x.cost !== 0);
+      res = { y0: partsOf(a).y, mark, spent: used.length ? used : spent.filter((x) => x.y === partsOf(a).y), from: s, to: e, mates, turns: cat.rule.mode === 'turnos' && mark.length ? periodTurns(mark, cat.rule) : null };
     } finally {
       mark.forEach((i, k) => { const key = keyOfIdx(i); if (prev[k] === undefined) delete state.overrides[key]; else state.overrides[key] = prev[k]; });
     }
@@ -3110,7 +3164,7 @@
       summary = `<div class="panel plan-sum">
         <div class="count-row"><span>Elegido</span><b>${esc(a === b ? short(a) : `${short(a)} – ${short(b)}`)}</b></div>
         ${r.turns ? `<div class="count-row"><span>Son</span><b>${[r.turns.full && `${r.turns.full} ${r.turns.full === 1 ? 'turno' : 'turnos'}`, r.turns.loose && `${r.turns.loose} ${r.turns.loose === 1 ? 'día suelto' : 'días sueltos'}`].filter(Boolean).join(' y ')}</b></div>` : ''}
-        ${r.spent.map((s) => `<div class="count-row"><span>Gastas${r.spent.length > 1 ? ` en ${s.y}` : ''}</span><b class="num${s.left < 0 ? ' over' : ''}">${fmtDays(s.cost)} · te ${s.left < 0 ? `pasas en ${fmtDays(-s.left)}` : `quedan ${fmtDays(s.left)} de ${cat.total}`}</b></div>`).join('')}
+        ${r.spent.map((s) => `<div class="count-row"><span>Gastas${r.spent.length > 1 || s.y !== r.y0 ? ` de ${s.y}` : ''}</span><b class="num${s.left < 0 ? ' over' : ''}">${fmtDays(s.cost)} · te ${s.left < 0 ? `pasas en ${fmtDays(-s.left)}` : `quedan ${fmtDays(s.left)} de ${cat.total}`}</b></div>`).join('')}
         <div class="count-row"><span>Libras seguidos<br><small class="muted">${esc(short(r.from))} – ${esc(short(r.to))}</small></span><b class="num">${r.to - r.from + 1} ${r.to === r.from ? 'día' : 'días'}</b></div>
         ${r.mates.map((m) => `<div class="count-row"><span>${esc(m.name)} libra contigo</span><b class="num">${m.n} ${m.n === 1 ? 'día' : 'días'}</b></div>`).join('')}
       </div>
@@ -3571,6 +3625,7 @@
   // Solo guarda qué versión has visto (no son datos tuyos), por eso va aparte y sin cifrar.
   const NEWS_KEY = 'tau.novedades';
   const NOVEDADES = [
+    ['maleta', 'Prórroga de vacaciones', 'Si tus días de un año se pueden gastar hasta una fecha del siguiente, ponla en la categoría (Días): lo que pidas antes gasta primero los del año anterior.'],
     ['casa', 'Tu turno y el de otras personas, separados', 'Crea o importa los turnos que quieras de tu pareja, familia o amigos: el tuyo no se toca. En Ajustes → Turno.'],
     ['libro', 'Comparar en Mes', 'Elige con quién, encima del calendario. Tú en grande, la otra persona en pequeño.'],
     ['maleta', 'Los días se cuentan por turnos', 'Di cuánto gastas si te vas 1, 2 o 3 turnos en cada categoría. En Días.'],

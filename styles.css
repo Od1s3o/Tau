@@ -881,3 +881,7 @@ html[data-theme="light"][data-fondo="grano"] body::before, [data-theme="light"] 
 input.input[type="date"], input.input[type="time"] { -webkit-appearance: none; appearance: none; display: block; width: 100%; min-width: 0; max-width: 100%; margin: 0; }
 input.input::-webkit-date-and-time-value { text-align: center; min-height: 1.45em; }
 .cmp-key .k-both { width: 16px; height: 16px; background: none; box-shadow: inset 0 0 0 2px #6FBF7A; }
+.cat-carry { margin: 8px 0 0; padding: 8px 10px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 12%, transparent); font-size: 13px; line-height: 1.45; }
+.prorroga { margin-top: 14px; }
+.prorroga .switch { margin-top: 0; }
+.prorroga:not(:has(input[name="carry"]:checked)) .prorroga-date { display: none; }

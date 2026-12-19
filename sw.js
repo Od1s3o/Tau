@@ -3,7 +3,7 @@
    IMPORTANTE: en cada versión nueva hay que cambiar VERSION; así el móvil detecta la actualización. */
 'use strict';
 
-const VERSION = 'tau-2.2';
+const VERSION = 'tau-2.2.1';
 // Imprescindibles: si falta alguno, la instalación del modo sin conexión falla y se reintenta.
 const CORE = ['./', './index.html', './styles.css', './app.js', './theme.js', './manifest.webmanifest'];
 // Opcionales: si alguno falta en el servidor, la app sigue funcionando.
